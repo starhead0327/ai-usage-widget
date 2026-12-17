@@ -1,9 +1,11 @@
 """공식 CLI를 콘솔 창 없이 실행하고, 시간 초과 시 하위 프로세스까지 정리한다."""
 
 import os
+import queue
 import shutil
 import signal
 import subprocess
+import threading
 
 from . import config
 
@@ -60,6 +62,21 @@ def popen(name: str, args: list[str], stdin: int) -> subprocess.Popen:
         raise CliError(f"{name} CLI를 실행할 수 없음") from exc
 
 
+def read_lines(proc: subprocess.Popen) -> queue.Queue:
+    """표준 출력을 별도 스레드로 읽는다. 출력이 끝나면 None을 넣는다."""
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    return lines
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     """npm 실행 파일은 실제 프로그램을 자식으로 띄우므로 트리 전체를 종료한다."""
     if config.IS_WINDOWS:
@@ -74,8 +91,8 @@ def kill_tree(proc: subprocess.Popen) -> None:
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        except (ProcessLookupError, PermissionError):
+            pass  # 이미 끝난 프로세스
     if proc.poll() is None:
         proc.kill()
     proc.wait(timeout=5)
@@ -84,11 +101,20 @@ def kill_tree(proc: subprocess.Popen) -> None:
 def run(name: str, args: list[str]) -> str:
     """CLI를 한 번 실행하고 표준 출력을 돌려준다."""
     proc = popen(name, args, stdin=subprocess.DEVNULL)
+    lines = read_lines(proc)
     try:
-        stdout, _ = proc.communicate(timeout=config.CLI_TIMEOUT_SEC)
+        proc.wait(timeout=config.CLI_TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
-        kill_tree(proc)
         raise CliError(f"{name} 응답 시간 초과({config.CLI_TIMEOUT_SEC}초)") from None
+    finally:
+        kill_tree(proc)
     if proc.returncode != 0:
         raise CliError(f"{name} 실행 실패(종료 코드 {proc.returncode}). 로그인 상태 확인 필요")
-    return stdout
+    # CLI가 남긴 백그라운드 프로세스가 출력을 붙잡고 있어도 받은 데까지만 읽고 끝낸다.
+    output = []
+    try:
+        while (line := lines.get(timeout=2)) is not None:
+            output.append(line)
+    except queue.Empty:
+        pass
+    return "".join(output)

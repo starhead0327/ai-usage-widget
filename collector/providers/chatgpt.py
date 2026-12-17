@@ -7,7 +7,6 @@
 import json
 import queue
 import subprocess
-import threading
 import time
 
 from .. import cli, config
@@ -27,17 +26,7 @@ class ChatGPTProvider(Provider):
 
 def read_rate_limits() -> dict:
     proc = cli.popen("codex", ["app-server"], stdin=subprocess.PIPE)
-    lines: queue.Queue[str | None] = queue.Queue()
-
-    def pump() -> None:
-        try:
-            for line in proc.stdout:
-                lines.put(line)
-        finally:
-            lines.put(None)
-
-    reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
+    lines = cli.read_lines(proc)
     deadline = time.monotonic() + config.CLI_TIMEOUT_SEC
     try:
         send(proc, {"id": 1, "method": "initialize", "params": {"clientInfo": CLIENT_INFO}})
@@ -47,7 +36,6 @@ def read_rate_limits() -> dict:
         return wait_result(lines, 2, deadline)
     finally:
         stop(proc)
-        reader.join(timeout=5)
 
 
 def send(proc: subprocess.Popen, message: dict) -> None:
@@ -61,7 +49,11 @@ def send(proc: subprocess.Popen, message: dict) -> None:
 def wait_result(lines: queue.Queue, request_id: int, deadline: float) -> dict:
     while True:
         try:
-            line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            # 출력이 계속 쏟아져도 제한 시간을 지킨다.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise queue.Empty
+            line = lines.get(timeout=remaining)
         except queue.Empty:
             raise ProviderError(f"codex 응답 시간 초과({config.CLI_TIMEOUT_SEC}초)") from None
         if line is None:
@@ -87,7 +79,8 @@ def stop(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=3)
     except subprocess.TimeoutExpired:
-        cli.kill_tree(proc)
+        pass
+    cli.kill_tree(proc)
 
 
 def parse(result: dict) -> list[Metric]:

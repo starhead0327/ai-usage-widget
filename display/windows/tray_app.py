@@ -146,7 +146,7 @@ def draw_icon(summary: view.Summary) -> Image.Image:
     color = OUTDATED_COLOR if summary.outdated else COLORS[summary.level]
     draw.rounded_rectangle((0, 0, ICON_SIZE - 1, ICON_SIZE - 1), radius=14, fill=color)
 
-    text = "-" if summary.top_pct is None else view.percent(summary.top_pct).rstrip("%")
+    text = "?" if summary.top_pct is None else view.percent(summary.top_pct).rstrip("%")
     size = 50
     while True:
         font = load_font(size)

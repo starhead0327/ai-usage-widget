@@ -1,6 +1,7 @@
 """실패 격리, stale 처리, 저장, CLI 실행 테스트. 실제 계정은 쓰지 않는다."""
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -10,6 +11,7 @@ import pytest
 
 from collector import cli, config, main
 from collector.providers.base import Metric, Provider
+from collector.providers import claude
 from collector.providers.chatgpt import ChatGPTProvider
 
 NOW = datetime.now().astimezone()
@@ -40,7 +42,7 @@ def test_one_failure_does_not_affect_others():
             Fake("missing", cli.CliNotFound("없음")),
             Fake("empty", []),
         ],
-        None,
+        dict,
     )
     statuses = {p["id"]: p["status"] for p in report["providers"]}
     assert statuses == {"good": "ok", "bad": "error", "missing": "unsupported", "empty": "error"}
@@ -70,6 +72,13 @@ def test_recent_value_becomes_stale_without_reset_windows():
         None,
         old(iso(minutes=-config.STALE_MAX_AGE_MIN - 1), iso(hours=1)),  # 너무 오래됨
         old(iso(minutes=-10), iso(minutes=-1)),  # 모두 리셋됨
+        old(iso(hours=2), iso(hours=3)),  # 시계가 바뀌어 미래 시각으로 기록됨
+        old("2030-01-01T00:00:00", None),  # 시간대 없음
+        old("어제", None),
+        {"id": "x", "fetched_at": iso(minutes=-1)},
+        {"id": "x", "fetched_at": iso(minutes=-1), "metrics": None},
+        {"id": "x", "fetched_at": iso(minutes=-1), "metrics": [{"used_pct": 1.0}]},
+        {"id": "x", "fetched_at": None, "metrics": []},
     ],
 )
 def test_error_when_no_usable_previous_value(previous):
@@ -80,14 +89,44 @@ def test_save_replaces_file_and_leaves_no_temp(tmp_path):
     path = tmp_path / "sub" / "usage.json"
     main.save({"a": "가"}, path)
     main.save({"a": "나"}, path)
-    assert main.load_previous(path) == {"a": "나"}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": "나"}
     assert [p.name for p in path.parent.iterdir()] == ["usage.json"]
 
 
-def test_broken_previous_file_is_ignored(tmp_path):
-    path = tmp_path / "usage.json"
-    path.write_text("{broken", encoding="utf-8")
-    assert main.load_previous(path) is None
+@pytest.mark.parametrize(
+    "content",
+    ["{broken", "[]", "{}", '{"providers": null}', '{"providers": [1, {}, {"id": "x"}]}'],
+)
+def test_once_recovers_from_malformed_previous_file(tmp_path, monkeypatch, content):
+    monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
+    providers = [Fake("x", RuntimeError()), Fake("good", [Metric("주간 한도", 1.0)])]
+    monkeypatch.setattr(main, "all_providers", lambda: providers)
+    config.usage_path().write_text(content, encoding="utf-8")
+    assert main.main(["--once"]) == 0
+    saved = json.loads(config.usage_path().read_text(encoding="utf-8"))
+    assert [p["status"] for p in saved["providers"]] == ["error", "ok"]
+
+
+def test_once_without_console_when_all_fail(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "all_providers", lambda: [Fake("x", RuntimeError())])
+    monkeypatch.setattr(sys, "stdout", None)  # pythonw
+    assert main.main(["--once"]) == 1
+    assert config.usage_path().exists()
+
+
+def test_save_retries_while_file_is_locked(tmp_path, monkeypatch):
+    attempts, replace = [], os.replace
+
+    def locked_once(src, dst):
+        attempts.append(dst)
+        if len(attempts) == 1:
+            raise PermissionError
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", locked_once)
+    main.save({}, tmp_path / "usage.json")
+    assert len(attempts) == 2 and (tmp_path / "usage.json").exists()
 
 
 def test_dry_run_prints_without_saving(tmp_path, monkeypatch, capsys):
@@ -130,6 +169,37 @@ def test_timeout_kills_child_processes(python_cli, monkeypatch):
         cli.run("claude", ["-c", parent])
     time.sleep(5)
     assert started_file.exists() and not finished_file.exists()
+
+
+def test_output_is_kept_when_background_child_holds_stdout(python_cli):
+    child = "import time; time.sleep(6)"
+    code = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}]); print('ok')"
+    started = time.monotonic()
+    assert cli.run("claude", ["-c", code]).strip() == "ok"
+    assert time.monotonic() - started < 5
+
+
+def test_claude_stops_after_model_call(python_cli, monkeypatch):
+    calls = []
+    output = json.dumps({"num_turns": 1, "result": ""})
+    monkeypatch.setattr(cli, "run", lambda *args: calls.append(args) or output)
+    for _ in range(2):
+        result = claude.ClaudeProvider().fetch()
+        assert result.status == "error" and claude.BLOCK_FILE in result.error
+    assert len(calls) == 1  # 두 번째부터는 CLI를 실행하지 않는다
+    (python_cli / claude.BLOCK_FILE).unlink()
+    claude.ClaudeProvider().fetch()
+    assert len(calls) == 2
+
+
+def test_codex_deadline_holds_while_output_floods(python_cli, monkeypatch):
+    monkeypatch.setattr(config, "CLI_TIMEOUT_SEC", 2)
+    original = cli.popen
+    flood = "while True: print('{}')"
+    monkeypatch.setattr(cli, "popen", lambda name, args, stdin: original(name, ["-c", flood], stdin))
+    started = time.monotonic()
+    assert "시간 초과" in ChatGPTProvider().fetch().error
+    assert time.monotonic() - started < 10
 
 
 FAKE_SERVER = """

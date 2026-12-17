@@ -54,6 +54,11 @@ def test_claude_reset_formats(text, expected):
     assert utc(claude.parse_reset(text, NOW)) == expected
 
 
+def test_claude_just_expired_reset_after_new_year():
+    now = datetime(2031, 1, 1, 0, 1, tzinfo=timezone.utc)
+    assert utc(claude.parse_reset("Dec 31, 11:59pm (UTC)", now)) == "2030-12-31 23:59"
+
+
 @pytest.mark.parametrize("text", [None, "soon", "Feb 31, 6pm (UTC)", "6pm (Nowhere/City)"])
 def test_claude_unknown_reset_is_none(text):
     assert claude.parse_reset(text, NOW) is None
@@ -136,6 +141,17 @@ def test_antigravity_missing_fraction_uses_text_or_stays_unknown():
     row = "Gemini Models\tWeekly Limit Remaining\t0%\t2031-01-01T00:00:00Z\n"
     assert antigravity.parse(agy_output([bucket], row))[0].used_pct == 100.0
     assert antigravity.parse(agy_output([bucket]))[0].used_pct is None
+
+
+def test_antigravity_tolerates_empty_optional_fields():
+    bucket = {
+        "name": "Weekly Limit Remaining",
+        "window": "weekly",
+        "remaining_fraction": 0.5,
+        "reset_time": "0001-01-01T00:00:00Z",
+    }
+    metric = antigravity.parse(agy_output([bucket], None))[0]
+    assert (metric.used_pct, metric.resets_at) == (50.0, None)
 
 
 def test_antigravity_failure_status():

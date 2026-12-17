@@ -24,7 +24,7 @@ def parse(stdout: str) -> list[Metric]:
     data = json.loads(stdout)
     if data.get("status") != "SUCCESS":
         raise ProviderError("agy가 오류를 반환함. 로그인 상태 확인 필요")
-    text_rows = parse_text_rows(data.get("response", ""))
+    text_rows = parse_text_rows(data.get("response") or "")
 
     metrics = []
     for group in data["command"]["data"]["groups"]:
@@ -57,4 +57,7 @@ def parse_text_rows(text: str) -> dict[tuple[str, str], float]:
 def parse_reset(value: str | None) -> str | None:
     if not value or value.startswith("1970-"):
         return None
-    return local_iso(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    try:
+        return local_iso(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    except (ValueError, OSError, OverflowError):
+        return None  # 0001년 같은 빈 시각

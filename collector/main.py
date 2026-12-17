@@ -11,6 +11,7 @@ import platform
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,10 +21,11 @@ from .providers import Provider, all_providers
 from .providers.base import now_iso
 
 
-def collect(providers: list[Provider], previous: dict | None) -> dict:
+def collect(providers: list[Provider], load_old: Callable[[], dict]) -> dict:
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         results = [r.to_dict() for r in pool.map(lambda p: p.fetch(), providers)]
-    old = {p["id"]: p for p in (previous or {}).get("providers", [])}
+    # 수집하는 동안 다른 실행이 저장한 값을 놓치지 않도록 합치기 직전에 읽는다.
+    old = load_old()
     return build_report([with_stale(r, old.get(r["id"])) for r in results])
 
 
@@ -33,29 +35,35 @@ def build_report(providers: list[dict]) -> dict:
 
 def with_stale(result: dict, old: dict | None, now: datetime | None = None) -> dict:
     """일시적으로 실패하면 최근 성공값을 stale로 다시 쓴다. 오류 내용은 그대로 남긴다."""
-    if result["status"] != "error" or not old or not old.get("fetched_at"):
+    if result["status"] != "error" or not old:
         return result
     now = now or datetime.now().astimezone()
-    age = now - datetime.fromisoformat(old["fetched_at"])
-    if age > timedelta(minutes=config.STALE_MAX_AGE_MIN):
-        return result
-    # 이미 리셋된 한도의 옛 사용률은 틀린 값이므로 뺀다.
-    metrics = [
-        m
-        for m in old["metrics"]
-        if not m["resets_at"] or datetime.fromisoformat(m["resets_at"]) > now
-    ]
+    try:
+        age = now - datetime.fromisoformat(old["fetched_at"])
+        # 시계가 바로잡히면 기록이 미래 시각일 수 있다. 약간의 오차만 허용한다.
+        if not timedelta(minutes=-1) <= age <= timedelta(minutes=config.STALE_MAX_AGE_MIN):
+            return result
+        metrics = []
+        for m in old["metrics"]:
+            # 이미 리셋된 한도의 옛 사용률은 틀린 값이므로 뺀다.
+            if m["resets_at"] and datetime.fromisoformat(m["resets_at"]) <= now:
+                continue
+            pct = None if m["used_pct"] is None else float(m["used_pct"])
+            metrics.append({"label": m["label"], "used_pct": pct, "resets_at": m["resets_at"]})
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return result  # 형식이 다른 옛 파일은 없는 것으로 본다
     if not metrics:
         return result
     return {**result, "status": "stale", "metrics": metrics, "fetched_at": old["fetched_at"]}
 
 
-def load_previous(path: Path) -> dict | None:
+def load_previous(path: Path) -> dict[str, dict]:
+    """이전 결과를 서비스 id별로 돌려준다. 읽을 수 없는 부분은 무시한다."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+        return {p["id"]: p for p in data["providers"] if isinstance(p, dict) and "id" in p}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 def save(report: dict, path: Path) -> None:
@@ -123,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     path = config.usage_path()
-    report = collect(all_providers(), load_previous(path))
+    report = collect(all_providers(), lambda: load_previous(path))
     save(report, path)
     # 작업 스케줄러에서 pythonw로 실행하면 표준 출력이 없다.
     if sys.stdout:

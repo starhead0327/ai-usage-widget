@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .. import cli
+from .. import cli, config
 from .base import Metric, Provider, ProviderError, local_iso
 
 ARGS = [
@@ -35,13 +35,29 @@ RESET = re.compile(
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
+BLOCK_FILE = "claude-blocked"
+
+
+class ModelCallError(ProviderError):
+    def __init__(self) -> None:
+        super().__init__(f"/usage가 모델 호출로 처리되어 수집 중단. 재개하려면 {BLOCK_FILE} 파일 삭제")
+
+
 class ClaudeProvider(Provider):
     id = "claude"
     name = "Claude"
     source = "Claude Code CLI: claude -p /usage"
 
     def collect(self) -> list[Metric]:
-        return parse(cli.run("claude", ARGS))
+        marker = config.data_dir() / BLOCK_FILE
+        if marker.exists():
+            raise ModelCallError
+        try:
+            return parse(cli.run("claude", ARGS))
+        except ModelCallError:
+            # 다음 예약 실행이 한도를 또 쓰지 않도록 사용자가 지울 때까지 멈춘다.
+            marker.touch()
+            raise
 
 
 def parse(stdout: str, now: datetime | None = None) -> list[Metric]:
@@ -50,7 +66,7 @@ def parse(stdout: str, now: datetime | None = None) -> list[Metric]:
         raise ProviderError("Claude Code가 오류를 반환함. 로그인 상태 확인 필요")
     # /usage가 로컬 명령이 아니라 모델 프롬프트로 처리되면 조회할 때마다 한도를 쓰게 된다.
     if data.get("num_turns") or data.get("total_cost_usd"):
-        raise ProviderError("/usage가 모델 호출로 처리됨. 수집을 멈추고 CLI 버전 확인 필요")
+        raise ModelCallError
 
     metrics = []
     for line in data["result"].splitlines():
@@ -87,9 +103,9 @@ def parse_reset(text: str | None, now: datetime | None = None) -> str | None:
         month, day = MONTHS.index(match["month"]) + 1, int(match["day"])
         year = int(match["year"] or now.year)
         reset = datetime(year, month, day, hour, minute, tzinfo=zone)
-        # 연도가 생략되므로 12월에 본 1월 날짜는 다음 해로 본다.
-        if not match["year"] and reset < now - timedelta(days=180):
-            reset = reset.replace(year=year + 1)
+        # 연도가 생략되므로 해가 바뀌는 시기에는 지금과 가까운 해로 맞춘다.
+        if not match["year"] and abs(reset - now) > timedelta(days=180):
+            reset = reset.replace(year=year + (1 if reset < now else -1))
         return local_iso(reset)
     except (ValueError, ZoneInfoNotFoundError):
         return None
