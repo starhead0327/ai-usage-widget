@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from PIL import ImageColor
 
 if sys.platform != "win32":
     pytest.skip("윈도우 전용", allow_module_level=True)
@@ -33,10 +34,10 @@ def texts(app) -> list[str]:
 
 
 def test_update_follows_file(app):
-    assert app.icon.title == "AI 사용량 없음 · 갱신 지연"
+    assert app.icon.title == "Claude 값 없음\nChatGPT 값 없음\nGemini 값 없음\n갱신 지연"
     write_report()
     app.update()
-    assert app.icon.title == "AI 78% · ChatGPT 주간 한도"
+    assert app.icon.title == "Claude 5시간 한도 42%\nChatGPT 주간 한도 78%\nGemini 값 없음"
 
 
 def test_right_click_menu(app):
@@ -116,11 +117,28 @@ def test_panel_renders_all_states(app, scale):
         )
 
 
-@pytest.mark.parametrize("pct", [None, 0, 7, 78, 100])
-@pytest.mark.parametrize("outdated", [True, False])
-def test_icon_digits_fit(pct, outdated):
-    image = tray_app.draw_icon(view.Summary(top_pct=pct, outdated=outdated))
-    assert image.size == (64, 64)
-    # 양쪽 가장자리 열에는 흰 글자가 닿지 않아야 한다.
-    for x in (0, 63):
-        assert all(image.getpixel((x, y))[:3] != (255, 255, 255) for y in range(24, 64))
+def icon_summary(pct, outdated=False) -> view.Summary:
+    limits = [] if pct is None else [view.Limit("5시간 한도", pct, "")]
+    card = view.Card("claude", "Claude", None, "", limits, [])
+    return view.Summary(cards=[card], outdated=outdated)
+
+
+def filled_columns(image) -> int:
+    """첫 번째 막대의 가운데 줄에서 채워진 칸 수."""
+    colors = [ImageColor.getrgb(c) for c in panel.LEVEL_COLORS.values()]
+    return sum(image.getpixel((x, 13))[:3] in colors for x in range(64))
+
+
+def test_icon_bar_length_follows_usage():
+    lengths = [filled_columns(tray_app.draw_icon(icon_summary(p))) for p in (None, 0, 1, 50, 100)]
+    assert lengths[:2] == [0, 0]
+    assert 0 < lengths[2] < 10
+    assert abs(lengths[3] - 26) <= 1
+    assert lengths[4] >= 50
+
+
+def test_icon_marks_outdated_data():
+    fresh, late = (tray_app.draw_icon(icon_summary(50, outdated)) for outdated in (False, True))
+    assert fresh.size == late.size == (64, 64)
+    assert filled_columns(late) == 0
+    assert late.getpixel((52, 10))[:3] == (245, 158, 11)

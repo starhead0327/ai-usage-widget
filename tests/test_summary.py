@@ -33,7 +33,7 @@ def rows(card: view.Card) -> list[tuple]:
     return [(limit.label, limit.pct, limit.reset_text) for limit in card.limits]
 
 
-def test_top_is_highest_known_unexpired_value():
+def test_limits_and_reset_texts():
     result = summarize(
         provider(
             metric("주간", 40.0, iso(days=2, hours=3)),
@@ -44,8 +44,6 @@ def test_top_is_highest_known_unexpired_value():
             metric("일일", 71.9, iso(minutes=59, seconds=30), "모델군"),
         ),
     )
-    assert (result.top_pct, result.level) == (71.9, "warning")
-    assert result.title == "AI 71% · 서비스 모델군 일일"
     assert rows(result.cards[0]) == [
         ("주간", 40.0, "2일 3시간 후 리셋"),
         ("5시간", None, "리셋됨 · 갱신 대기"),
@@ -62,7 +60,7 @@ def test_top_is_highest_known_unexpired_value():
 )
 def test_levels(pct, level):
     result = summarize(provider(metric("주간", pct)))
-    assert result.level == result.cards[0].limits[0].level == level
+    assert result.cards[0].limits[0].level == level
     assert result.cards[0].limits[0].reached == (pct == 100)
 
 
@@ -125,7 +123,8 @@ def test_missing_or_broken_file(tmp_path, content):
     if content is not None:
         path.write_text(content, encoding="utf-8")
     result = view.load(path)
-    assert (result.top_pct, result.level, result.outdated) == (None, "unknown", True)
+    assert (result.cards, result.outdated) == ([], True)
+    assert result.icon_title() == "Claude 값 없음\nChatGPT 값 없음\nGemini 값 없음\n갱신 지연"
     assert view.updated_text(result) == "수집된 데이터 없음"
 
 
@@ -133,5 +132,29 @@ def test_reads_collector_format(tmp_path):
     path = tmp_path / "usage.json"
     path.write_text(json.dumps(fake_report()), encoding="utf-8")
     result = view.load(path)
-    assert result.title == "AI 78% · ChatGPT 주간 한도"
+    assert result.icon_title() == "Claude 5시간 한도 42%\nChatGPT 주간 한도 78%\nGemini 값 없음"
     assert len(result.cards) == 4
+
+
+def test_icon_bars_pick_requested_limits():
+    result = summarize(
+        provider(metric("5시간 한도", 20.0), metric("주간 한도", 99.0), id="claude"),
+        provider(metric("5시간 한도", 88.0), metric("주간 한도", 2.0), id="chatgpt"),
+        provider(
+            metric("5시간 한도", 100.0, None, "Claude·GPT"),
+            metric("5시간 한도", 4.0, None, "Gemini"),
+            metric("주간 한도", 7.0, None, "Gemini"),
+            id="antigravity",
+        ),
+    )
+    bars = [(name, limit.label, limit.pct) for name, limit in result.icon_bars()]
+    assert bars == [
+        ("Claude", "5시간 한도", 20.0),
+        ("ChatGPT", "주간 한도", 2.0),
+        ("Gemini", "주간 한도", 7.0),  # 두 한도 중 더 많이 쓴 쪽
+    ]
+
+
+def test_icon_bar_is_unknown_after_reset():
+    result = summarize(provider(metric("5시간 한도", 95.0, iso(minutes=-1)), id="claude"))
+    assert result.icon_bars()[0] == ("Claude", None)

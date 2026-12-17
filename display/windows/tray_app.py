@@ -1,4 +1,4 @@
-"""윈도우 트레이 앱. 아이콘에 가장 높은 사용률을 표시하고, 클릭하면 패널을 연다.
+"""윈도우 트레이 앱. 아이콘에 한도 세 개를 막대로 표시하고, 클릭하면 패널을 연다.
 
 python -m display.windows.tray_app
 """
@@ -16,11 +16,12 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pystray
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 from pystray._util import win32
 
 from collector import config
 from display import summary as view
+from display.windows import panel
 from display.windows.window import PanelWindow
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,13 +29,9 @@ POLL_SEC = 15
 COLLECT_TIMEOUT_SEC = 180
 ICON_SIZE = 64
 TOOLTIP_MAX = 127  # 윈도우 툴팁 길이 제한
-COLORS = {
-    "normal": "#2563EB",
-    "warning": "#B45309",
-    "danger": "#DC2626",
-    "unknown": "#64748B",
-}
-OUTDATED_COLOR = "#64748B"
+SMOOTH = 4  # 크게 그린 뒤 줄여 가장자리를 매끈하게 한다
+BAR_TRACK = "#5A5E69"
+OUTDATED_COLOR = "#B4B8C2"
 ERROR_ALREADY_EXISTS = 183
 
 log = logging.getLogger("tray")
@@ -137,12 +134,11 @@ class App:
     def update(self) -> None:
         with self.updating:  # 주기 갱신과 새로고침이 겹칠 수 있다
             summary = self.load()
-            title = summary.title + (" · 갱신 지연" if summary.outdated else "")
-            state = (title, summary.level, summary.outdated)
-            if state != self.shown:
+            title = summary.icon_title()
+            if title != self.shown:
                 self.icon.icon = draw_icon(summary)
                 self.icon.title = title[:TOOLTIP_MAX]
-                self.shown = state
+                self.shown = title
 
     def menu_items(self):
         if self.refreshing.locked():
@@ -196,33 +192,31 @@ def create_root() -> tk.Tk:
 
 
 def draw_icon(summary: view.Summary) -> Image.Image:
-    image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
+    """한도 세 개를 가로 막대로 쌓는다. 작업 표시줄에서는 16-32픽셀로 줄어든다."""
+    size = ICON_SIZE * SMOOTH
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    color = OUTDATED_COLOR if summary.outdated else COLORS[summary.level]
-    draw.rounded_rectangle((0, 0, ICON_SIZE - 1, ICON_SIZE - 1), radius=14, fill=color)
-
-    text = "?" if summary.top_pct is None else view.percent(summary.top_pct).rstrip("%")
-    size = 50
-    while True:
-        font = load_font(size)
-        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
-        if right - left <= ICON_SIZE - 6 or size <= 12:
-            break
-        size -= 2
-    x = (ICON_SIZE - (right - left)) / 2 - left
-    y = (ICON_SIZE - (bottom - top)) / 2 - top
-    draw.text((x, y), text, font=font, fill="white")
-
+    draw.rounded_rectangle((0, 0, size - 1, size - 1), 12 * SMOOTH, panel.BACKGROUND)
+    left, right, height = 6 * SMOOTH, size - 6 * SMOOTH, 14 * SMOOTH
+    for index, (_, limit) in enumerate(summary.icon_bars()):
+        top = (6 + index * 19) * SMOOTH
+        box = (left, top, right - 1, top + height - 1)
+        if limit is None:
+            draw.rounded_rectangle(box, 4 * SMOOTH, outline=BAR_TRACK, width=2 * SMOOTH)
+            continue
+        draw.rounded_rectangle(box, 4 * SMOOTH, BAR_TRACK)
+        if limit.pct > 0:
+            # 트랙 모양대로 잘라, 조금만 써도 왼쪽 끝이 보이게 한다.
+            width = max(6 * SMOOTH, round((right - left) * min(limit.pct, 100) / 100))
+            mask = Image.new("L", (size, size), 0)
+            ImageDraw.Draw(mask).rounded_rectangle(box, 4 * SMOOTH, 255)
+            mask.paste(0, (left + width, 0, size, size))
+            color = OUTDATED_COLOR if summary.outdated else panel.LEVEL_COLORS[limit.level]
+            image.paste(color, (0, 0), mask)
     if summary.outdated:
-        draw.ellipse((42, 0, 63, 21), fill="#F59E0B", outline="white", width=3)
-    return image
-
-
-def load_font(size: int) -> ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype("segoeuib.ttf", size)
-    except OSError:
-        return ImageFont.load_default(size)
+        dot = tuple(v * SMOOTH for v in (42, 0, 63, 21))
+        draw.ellipse(dot, fill="#F59E0B", outline="white", width=3 * SMOOTH)
+    return image.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.BOX)
 
 
 def already_running() -> bool:

@@ -8,6 +8,13 @@ from pathlib import Path
 OUTDATED_AFTER = timedelta(minutes=15)
 WARNING_PCT = 70
 DANGER_PCT = 90
+# 아이콘에 위에서부터 표시할 한도: (서비스 id, 한도 이름, 모델군, 표시 이름)
+# 한도 이름이 None이면 그 모델군에서 가장 많이 쓴 한도를 고른다.
+ICON_LIMITS = [
+    ("claude", "5시간 한도", None, "Claude"),
+    ("chatgpt", "주간 한도", None, "ChatGPT"),
+    ("antigravity", None, "Gemini", "Gemini"),
+]
 
 
 @dataclass
@@ -38,21 +45,30 @@ class Card:
 
 @dataclass
 class Summary:
-    top_pct: float | None = None  # 모든 한도 중 가장 높은 사용률
-    top_label: str = ""
     cards: list[Card] = field(default_factory=list)
     updated_at: datetime | None = None
     outdated: bool = True
 
-    @property
-    def level(self) -> str:
-        return level_of(self.top_pct)
+    def icon_bars(self) -> list[tuple[str, Limit | None]]:
+        """아이콘에 그릴 (표시 이름, 한도) 목록. 값을 모르면 한도가 None이다."""
+        bars = []
+        for card_id, label, group, name in ICON_LIMITS:
+            known = [
+                limit
+                for card in self.cards
+                if card.id == card_id
+                for limit in card.limits
+                if limit.pct is not None and limit.group == group and label in (None, limit.label)
+            ]
+            bars.append((name, max(known, key=lambda limit: limit.pct, default=None)))
+        return bars
 
-    @property
-    def title(self) -> str:
-        if self.top_pct is None:
-            return "AI 사용량 없음"
-        return f"AI {percent(self.top_pct)} · {self.top_label}"
+    def icon_title(self) -> str:
+        lines = [
+            f"{name} {limit.label} {percent(limit.pct)}" if limit else f"{name} 값 없음"
+            for name, limit in self.icon_bars()
+        ]
+        return "\n".join(lines + ["갱신 지연"] * self.outdated)
 
 
 def level_of(pct: float | None) -> str:
@@ -95,9 +111,6 @@ def summarize(
             if "(" in limit.label and limit.pct == 0:
                 continue
             limits.append(limit)
-            if limit.pct is not None and (summary.top_pct is None or limit.pct > summary.top_pct):
-                parts = (provider["name"], limit.group, limit.label)
-                summary.top_pct, summary.top_label = limit.pct, " ".join(filter(None, parts))
         fetched = provider.get("fetched_at")
         summary.cards.append(
             Card(
