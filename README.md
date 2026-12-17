@@ -12,7 +12,7 @@ Claude, ChatGPT(Codex), Antigravity의 사용량 한도를 윈도우 작업 표�
 
 윈도우 11에서 만들고 시험했다. 맥은 아직 지원하지 않는다.
 
-1. [Python](https://www.python.org/downloads/) 3.11 이상을 설치한다. 설치 화면에서 "Add python.exe to PATH"를 켠다.
+1. [Python](https://www.python.org/downloads/) 3.11 이상을 설치한다. 설치 화면에서 "Add python.exe to PATH"를 켠다. Microsoft Store판은 쓸 수 없다.
 2. 쓰는 서비스의 공식 CLI를 설치하고 로그인한다. 쓰지 않는 서비스는 건너뛴다.
 
 | 서비스 | 설치 안내 | 로그인 명령 |

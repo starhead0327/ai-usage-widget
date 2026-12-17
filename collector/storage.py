@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import config
+
 
 @dataclass
 class Settings:
@@ -26,8 +28,9 @@ def load_settings(path: Path) -> Settings:
     if not isinstance(data, dict):
         return Settings()
     services, plans = data.get("services"), data.get("plans")
+    known = [s for s in config.SERVICE_IDS if isinstance(services, list) and s in services]
     return Settings(
-        services=[str(s) for s in services] if isinstance(services, list) and services else None,
+        services=known or None,
         plans={str(k): str(v) for k, v in plans.items() if v} if isinstance(plans, dict) else {},
     )
 

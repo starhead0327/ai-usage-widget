@@ -122,9 +122,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     path = config.usage_path()
-    settings = storage.load_settings(config.settings_path())
-    chosen = [p for p in all_providers() if settings.uses(p.id)]
-    report = collect(chosen or all_providers(), lambda: load_previous(path))
+    for _ in range(3):
+        settings = storage.load_settings(config.settings_path())
+        chosen = [p for p in all_providers() if settings.uses(p.id)]
+        report = collect(chosen, lambda: load_previous(path))
+        # 수집하는 동안 서비스 선택이 바뀌었으면 옛 선택으로 덮어쓰지 않고 다시 수집한다.
+        if storage.load_settings(config.settings_path()).services == settings.services:
+            break
     storage.write_json(report, path)
     # 작업 스케줄러에서 pythonw로 실행하면 표준 출력이 없다.
     if sys.stdout:

@@ -40,6 +40,12 @@ def test_update_follows_file(app):
     assert app.icon.title == "Claude 5시간 한도 42%\nChatGPT 주간 한도 78%\nGemini 값 없음"
 
 
+def test_window_errors_are_logged(app, caplog):
+    app.root.after(0, lambda: 1 / 0)
+    app.root.update()
+    assert "ZeroDivisionError" in caplog.text
+
+
 def test_right_click_menu(app):
     assert texts(app) == ["지금 새로고침", "서비스·요금제 설정", "종료"]
 

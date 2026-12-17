@@ -56,8 +56,13 @@ if (-not (Test-Venv)) {
     if ($LASTEXITCODE -ne 0) {
         throw 'Python 3.11 이상이 필요합니다. https://www.python.org/downloads/ 에서 "Add python.exe to PATH"를 켜고 설치한 뒤, PowerShell을 새로 열어 다시 실행하세요.'
     }
+    # Microsoft Store판은 LOCALAPPDATA에 쓴 파일을 전용 폴더로 돌려, 만든 가상환경을 찾을 수 없다.
+    $StoreMessage = 'Microsoft Store판 Python으로는 설치할 수 없습니다. https://www.python.org/downloads/ 에서 "Add python.exe to PATH"를 켜고 설치한 뒤, PowerShell을 새로 열어 다시 실행하세요.'
+    python -c "import sys; sys.exit('WindowsApps' in sys.base_prefix)"
+    if ($LASTEXITCODE -ne 0) { throw $StoreMessage }
     python -m venv --clear $Venv
     Assert-ExitCode '가상환경 생성'
+    if (-not (Test-Path $Python)) { throw $StoreMessage }
 }
 & $Python -m pip install --quiet --disable-pip-version-check -r (Join-Path $Root 'requirements.txt')
 Assert-ExitCode '패키지 설치'

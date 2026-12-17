@@ -86,6 +86,7 @@ class SetupWindow:
         self.images: dict[str, ImageTk.PhotoImage] = {}
         self.touched = False  # 사용자가 직접 고르기 시작했는지
         self.check_id = 0
+        self.checking: set[str] = set()  # 아직 결과가 오지 않은 서비스
 
     # --- 열고 닫기 ---
 
@@ -102,9 +103,13 @@ class SetupWindow:
         self.work, scale = monitor_at(*pointer)
         # 작은 화면에서는 저장 버튼이 잘리지 않도록 전체를 줄인다.
         self.scale = min(scale, (self.work.bottom - self.work.top) / MAX_HEIGHT)
-        self.build()
-        self.place()
-        self.check()
+        try:
+            self.build()
+            self.place()
+            self.check()
+        except Exception:
+            self.close()  # 덜 만들어진 창이 남으면 다시 열 수 없다
+            raise
 
     def close(self) -> None:
         if self.window:
@@ -182,8 +187,9 @@ class SetupWindow:
         buttons = tk.Frame(body, background=panel.BACKGROUND)
         buttons.pack(fill="x", pady=(self.px(4), 0))
         self.button(buttons, "저장", self.save, ACCENT, "#FFFFFF").pack(side="right")
-        again = self.button(buttons, "다시 확인", self.check, "#3A3D46", panel.LABEL)
-        again.pack(side="right", padx=(0, self.px(8)))
+        self.again = self.button(buttons, "다시 확인", self.check, "#3A3D46", panel.LABEL)
+        self.again.configure(disabledforeground=panel.MUTED)
+        self.again.pack(side="right", padx=(0, self.px(8)))
 
     def build_row(self, body: tk.Frame, provider: Provider) -> Row:
         service = SERVICES[provider.id]
@@ -320,6 +326,17 @@ class SetupWindow:
         window.deiconify()
         window.lift()
         window.focus_force()
+        self.fit()
+
+    def fit(self) -> None:
+        """창이 길어져 저장 버튼이 작업 표시줄 아래로 숨으면 그만큼 위로 옮긴다."""
+        window = self.window
+        window.update_idletasks()
+        x, y, top = window.winfo_x(), window.winfo_y(), window.winfo_rooty()
+        work, _ = monitor_at(window.winfo_rootx() + window.winfo_reqwidth() // 2, top)
+        hidden = top + window.winfo_reqheight() + self.px(2) - work.bottom
+        if hidden > 0:
+            window.geometry(f"+{x}+{max(work.top, y - hidden)}")
 
     # --- 선택 ---
 
@@ -333,6 +350,7 @@ class SetupWindow:
             row.plan_area.pack(fill="x")
         else:
             row.plan_area.pack_forget()
+        self.fit()
 
     def select_plan(self, row: Row, name: str) -> None:
         """요금제는 하나만 고를 수 있다. 자동 인식이 있으면 모두 끌 때 자동으로 돌아간다."""
@@ -347,6 +365,8 @@ class SetupWindow:
     def check(self) -> None:
         """실제 수집과 같은 방법으로 확인해, 여기서 되면 위젯에서도 된다."""
         self.check_id += 1
+        self.checking = {provider.id for provider in self.providers}
+        self.again.configure(state="disabled")  # 누를 때마다 CLI가 겹쳐 실행되지 않게
         for provider in self.providers:
             row = self.rows[provider.id]
             row.status.configure(text="확인 중...", foreground=panel.MUTED)
@@ -362,6 +382,9 @@ class SetupWindow:
     def show_result(self, check_id: int, result: ProviderResult) -> None:
         if check_id != self.check_id or not self.window:
             return
+        self.checking.discard(result.id)
+        if not self.checking:
+            self.again.configure(state="normal")
         row = self.rows[result.id]
         if result.status == "ok":
             row.status.configure(text="사용 가능", foreground=OK_COLOR)

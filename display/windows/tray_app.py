@@ -92,6 +92,7 @@ class App:
         self.shown = None
         self.root = create_root()
         self.root.withdraw()
+        self.root.report_callback_exception = log_exception
         self.panel = PanelWindow(self.root, self.load, self.refreshing.locked, self.refresh)
         self.setup = SetupWindow(
             self.root, self.on_tk, self.settings_saved, lambda: draw_icon(self.load())
@@ -171,7 +172,7 @@ class App:
     def _refresh(self) -> None:
         self.refresh_again = False
         try:
-            before = self.load().updated_at
+            before = modified(config.usage_path())
             subprocess.run(
                 [sys.executable, "-m", "collector.main", "--once"],
                 cwd=ROOT,
@@ -183,7 +184,7 @@ class App:
                 check=False,
             )
             # 서비스별 실패는 패널에 따로 나오므로, 여기서는 파일이 갱신됐는지만 본다.
-            self.refresh_failed = self.load().updated_at == before
+            self.refresh_failed = modified(config.usage_path()) == before
             self.update()
         except Exception:
             self.refresh_failed = True
@@ -196,6 +197,18 @@ class App:
 
     def quit(self) -> None:
         self.on_tk(self.root.quit)
+
+
+def log_exception(*exc_info) -> None:
+    """Tk는 버튼 처리 중의 오류를 콘솔에만 쓰는데 pythonw에는 콘솔이 없다."""
+    log.error("화면 처리 실패", exc_info=exc_info)
+
+
+def modified(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
 
 
 def create_root() -> tk.Tk:

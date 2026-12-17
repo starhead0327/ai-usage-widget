@@ -26,6 +26,9 @@ class Fake(Provider):
             raise self.outcome
         return self.outcome
 
+    def fail(self, *args):
+        raise self.outcome
+
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
@@ -143,6 +146,51 @@ def test_window_fits_small_screens(setup, monkeypatch, size):
     setup.window.update_idletasks()
     title_bar = 32 * setup.scale
     assert setup.window.winfo_reqheight() + title_bar <= size[1]
+
+
+@pytest.mark.parametrize(
+    ("size", "scale"), [((1366, 720), 1.0), ((1920, 1008), 1.5), ((2560, 1504), 2.0)]
+)
+def test_save_button_stays_above_taskbar(setup, monkeypatch, size, scale):
+    work = setup_window.wintypes.RECT(0, 0, *size)
+    monkeypatch.setattr(setup_window, "monitor_at", lambda x, y: (work, scale))
+    for provider in setup_window.all_providers():
+        provider.outcome = RuntimeError()  # 안내가 가장 길게 나오는 경우
+    setup.open()
+    setup.finish_check()
+    for row in setup.rows.values():
+        row.selected.set(True)
+        setup.show_plans(row)
+    setup.window.update()
+    window = setup.window
+    assert window.winfo_y() >= 0
+    assert window.winfo_rooty() + window.winfo_reqheight() <= size[1]
+
+
+def test_check_again_is_disabled_while_checking(setup):
+    setup.open()
+    assert setup.again["state"] == "disabled"
+    setup.finish_check()
+    assert setup.again["state"] == "normal"
+
+
+def test_save_failure_keeps_window_open(setup, monkeypatch):
+    setup.open()
+    setup.rows["claude"].selected.set(True)
+    monkeypatch.setattr(storage, "write_json", Fake("x", PermissionError()).fail)
+    setup.save()
+    assert setup.window and "저장하지 못했습니다" in setup.message["text"]
+    assert setup.saved == []
+
+
+def test_can_reopen_after_open_fails(setup, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(setup, "place", Fake("x", RuntimeError()).fail)
+        with pytest.raises(RuntimeError):
+            setup.open()
+    assert setup.window is None
+    setup.open()
+    assert setup.window and len(setup.rows) == 3
 
 
 def test_late_check_result_after_close_is_ignored(setup):

@@ -25,8 +25,7 @@ def child_env() -> dict[str, str]:
     # API 키가 있으면 Claude Code가 구독 대신 키를 써서 구독 한도를 보여 주지 않는다.
     env.pop("ANTHROPIC_API_KEY", None)
     env.pop("ANTHROPIC_AUTH_TOKEN", None)
-    extra = [str(p) for p in config.extra_bin_dirs() if p.is_dir()]
-    env["PATH"] = os.pathsep.join([env.get("PATH", ""), *extra])
+    env["PATH"] = config.search_path()
     return env
 
 

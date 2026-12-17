@@ -110,21 +110,57 @@ def test_once_recovers_from_malformed_previous_file(tmp_path, monkeypatch, conte
 @pytest.mark.parametrize(
     ("settings", "expected"),
     [
-        (None, ["a", "b"]),
-        ({"services": ["b"]}, ["b"]),
-        ({"services": []}, ["a", "b"]),
-        ({"services": ["없는 서비스"]}, ["a", "b"]),
+        (None, ["claude", "chatgpt"]),
+        ({"services": ["chatgpt"]}, ["chatgpt"]),
+        ({"services": []}, ["claude", "chatgpt"]),
+        ({"services": ["없는 서비스"]}, ["claude", "chatgpt"]),
     ],
 )
 def test_once_collects_only_chosen_services(tmp_path, monkeypatch, settings, expected):
     monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
-    providers = [Fake(id, [Metric("주간 한도", 1.0)]) for id in ("a", "b")]
+    providers = [Fake(id, [Metric("주간 한도", 1.0)]) for id in ("claude", "chatgpt")]
     monkeypatch.setattr(main, "all_providers", lambda: providers)
     if settings:
         config.settings_path().write_text(json.dumps(settings), encoding="utf-8")
     main.main(["--once"])
     saved = json.loads(config.usage_path().read_text(encoding="utf-8"))
     assert [p["id"] for p in saved["providers"]] == expected
+
+
+def test_choice_changed_while_collecting_is_not_lost(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
+    storage.save_settings(storage.Settings(["claude"]), config.settings_path())
+
+    class ChangesChoice(Fake):
+        def collect(self):
+            new = storage.Settings(["claude", "chatgpt"])
+            storage.save_settings(new, config.settings_path())
+            return super().collect()
+
+    value = [Metric("주간 한도", 1.0)]
+    providers = [ChangesChoice("claude", value), Fake("chatgpt", value)]
+    monkeypatch.setattr(main, "all_providers", lambda: providers)
+    main.main(["--once"])
+    saved = json.loads(config.usage_path().read_text(encoding="utf-8"))
+    assert [p["id"] for p in saved["providers"]] == ["claude", "chatgpt"]
+
+
+@pytest.mark.skipif(not config.IS_WINDOWS, reason="윈도우 전용")
+def test_finds_cli_installed_after_start(tmp_path, monkeypatch):
+    (tmp_path / "newcli.cmd").write_text("@echo off")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(config, "extra_bin_dirs", list)
+    monkeypatch.setattr(config, "current_path", str)
+    with pytest.raises(cli.CliNotFound):
+        cli.find("newcli")
+    monkeypatch.setattr(config, "current_path", lambda: str(tmp_path))
+    assert cli.find("newcli").lower() == str(tmp_path / "newcli.cmd").lower()
+
+
+@pytest.mark.skipif(not config.IS_WINDOWS, reason="윈도우 전용")
+def test_reads_registered_path():
+    path = config.current_path().lower()
+    assert "system32" in path and "%systemroot%" not in path
 
 
 def test_settings_round_trip_and_broken_parts(tmp_path):
