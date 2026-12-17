@@ -106,6 +106,7 @@ Claude, ChatGPT(Codex), Antigravity의 사용량 한도를 윈도우 작업 표�
 - Claude는 CLI가 출력하는 문장을 읽으므로, CLI 문구가 바뀌면 위젯을 고칠 때까지 오류가 날 수 있다.
 - Claude와 Antigravity의 요금제 이름은 자동으로 알 수 없어 직접 고른 값을 보여 준다. 요금제를 바꾸면 설정에서도 바꾼다.
 - 모델별 추가 한도(예: Claude의 Fable)는 사용률이 0%이면 숨긴다.
+- 화면의 로고는 각 회사의 상표이며 어떤 서비스인지 나타내는 데만 쓴다. Claude와 ChatGPT 로고는 각 회사의 공식 앱에서, Antigravity 로고는 공식 사이트에서 가져왔다.
 
 ## 개발
 
