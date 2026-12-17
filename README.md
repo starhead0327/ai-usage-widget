@@ -8,35 +8,62 @@ Claude, ChatGPT(Codex), Antigravity의 사용량 한도를 윈도우 작업 표�
 
 개인이 만든 비공식 도구이며 Anthropic, OpenAI, Google과 관련이 없다.
 
-## 준비
+## 준비물
 
-윈도우 11에서 만들고 시험했다. 맥은 아직 지원하지 않는다.
+- 윈도우 11 PC (맥은 아직 지원하지 않는다)
+- 사용하는 서비스의 계정. Claude는 유료 요금제여야 한다.
 
-1. [Python](https://www.python.org/downloads/) 3.11 이상을 설치한다. 설치 화면에서 "Add python.exe to PATH"를 켠다. Microsoft Store판은 쓸 수 없다.
-2. 쓰는 서비스의 공식 CLI를 설치하고 로그인한다. 쓰지 않는 서비스는 건너뛴다.
-
-| 서비스 | 설치 안내 | 로그인 명령 |
-|---|---|---|
-| Claude (유료 요금제) | [Claude Code](https://code.claude.com/docs/en/setup) | `claude` |
-| ChatGPT | [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) | `codex login` |
-| Antigravity | [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) 1.5.22 이상 | `agy login` |
-
-웹이나 앱에서만 쓰더라도 사용량을 읽으려면 CLI가 필요하다.
+다른 프로그램을 미리 설치할 필요는 없다. 필요한 것은 설치하면서 안내한다.
 
 ## 설치
 
-1. 이 저장소를 내려받아 계속 둘 폴더에 압축을 푼다. 나중에 폴더를 옮기면 다시 설치해야 한다.
-2. 그 폴더에서 PowerShell을 열고 실행한다. 관리자 권한은 필요 없다.
+### 1. 내려받아 압축 풀기
 
-```
-powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
-```
+1. [여기를 눌러 ZIP 파일을 내려받는다.](https://github.com/starhead0327/ai-usage-widget/archive/refs/heads/main.zip)
+2. 내려받은 파일을 오른쪽 클릭하고 **압축 풀기**를 누른다.
 
-3. 설정 창이 열리면 쓰는 서비스와 요금제를 체크하고 저장한다.
+### 2. 설치.bat 더블클릭
 
-아이콘이 안 보이면 작업 표시줄의 `^` 안에 있다. 항상 보이게 하려면 설정 > 개인 설정 > 작업 표시줄 > 기타 시스템 트레이 아이콘에서 켠다(이름이 Python으로 보일 수 있다).
+풀린 폴더에서 **설치.bat**을 더블클릭한다.
+
+- 검은 창이 열리고 설치가 진행된다. 관리자 권한은 필요 없다.
+- Python이 없으면 설치할지 묻는다. `Y`를 입력하고 Enter를 누른다.
+- "Windows의 PC 보호" 창이 나오면 이 저장소에서 받은 파일이 맞는지 확인한 뒤 **추가 정보 > 실행**을 누른다. 개인이 만든 프로그램이라 나오는 경고다.
+
+설치가 끝나면 설정 창이 자동으로 열린다. 내려받은 폴더는 지워도 된다.
+
+### 3. 서비스 연결하기
+
+사용하는 서비스에 "사용 가능"이 나오면 이 단계는 건너뛴다. 아니면 서비스 이름 옆의 파란 버튼을 누른다.
+
+<img src="docs/connect.png" width="460" alt="설정 창에서 설치하고 로그인 버튼과 로그인 버튼을 표시한 화면">
+
+- **① 설치하고 로그인:** 서비스 회사의 공식 프로그램을 내려받아 설치하고 로그인까지 이어서 진행한다.
+- **② 로그인:** 이미 설치되어 있으면 로그인만 한다.
+
+버튼을 누르면 검은 창이 새로 열리고, 잠시 뒤 브라우저에 로그인 화면이 나온다. 로그인을 마치면 검은 창이 저절로 닫히고 "사용 가능"으로 바뀐다. 웹이나 앱에서만 쓰던 서비스도 사용량을 읽으려면 이 과정이 필요하다.
+
+### 4. 서비스와 요금제 고르기
+
+<img src="docs/choose.png" width="460" alt="설정 창에서 서비스, 요금제, 저장 버튼을 차례로 표시한 화면">
+
+1. 표시할 서비스를 체크한다.
+2. 요금제를 체크한다. ChatGPT는 자동으로 알아내므로 그대로 두면 된다.
+3. **저장**을 누른다.
+
+### 5. 아이콘을 항상 보이게 하기
+
+아이콘은 화면 오른쪽 아래, 작업 표시줄의 `^` 안에 있다. 항상 보이게 하려면 윈도우 **설정 > 개인 설정 > 작업 표시줄 > 기타 시스템 트레이 아이콘**에서 켠다. 이름이 Python으로 보일 수 있다.
 
 ## 사용법
+
+<img src="docs/usage.png" width="760" alt="작업 표시줄 아이콘의 막대 세 개와 클릭하면 열리는 사용량 패널">
+
+- **마우스를 올리면** 숫자가 나온다.
+- **왼쪽 클릭:** 전체 한도와 리셋까지 남은 시간이 나온다. 오른쪽 위 버튼을 누르면 바로 새로 읽는다.
+- **오른쪽 클릭:** 지금 새로고침, 서비스·요금제 설정, 종료.
+
+10분마다 자동으로 갱신하고, 컴퓨터를 켜고 로그인하면 자동으로 실행된다.
 
 아이콘의 막대는 위에서부터 다음 한도를 나타낸다. 선택하지 않은 서비스는 빠진다.
 
@@ -49,32 +76,26 @@ powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
 - 요금제에 해당 한도가 없으면 가장 많이 쓴 다른 한도를 보여 준다.
 - 90% 이상이면 막대가 빨강으로 바뀐다. 테두리만 있으면 값을 모른다는 뜻이다.
 - 막대가 회색이고 주황 점이 있으면 15분 넘게 갱신되지 않은 것이다.
-- 마우스를 올리면 숫자가 나온다.
-- **왼쪽 클릭:** 전체 한도 패널. 오른쪽 위 버튼을 누르면 바로 다시 수집한다.
-- **오른쪽 클릭:** 지금 새로고침, 서비스·요금제 설정, 종료.
-
-10분마다 자동으로 수집하고, 로그인하면 자동으로 실행된다.
 
 ## 문제 해결
 
 | 증상 | 해결 |
 |---|---|
-| "CLI 설치 필요" | 설치 안내를 따라 CLI를 설치한 뒤 "다시 확인"을 누른다. |
-| "확인 필요"나 로그인 오류 | 위 표의 로그인 명령을 터미널에서 실행한다. |
-| Claude가 "수집 중단"으로 나옴 | CLI를 업데이트한 뒤 `%LOCALAPPDATA%\ai-usage-widget\claude-blocked` 파일을 지운다. |
-| 아이콘이 사라짐 | 설치 명령을 다시 실행한다. 오류는 `%LOCALAPPDATA%\ai-usage-widget\tray.log`에 남는다. |
+| 설치.bat을 눌러도 실행되지 않거나 차단된다 | ZIP 파일을 오른쪽 클릭 > 속성 > **차단 해제**를 체크하고 확인을 누른 뒤, 압축을 다시 풀어 실행한다. 회사나 학교 PC는 관리자가 막았을 수 있다. |
+| Python을 설치하지 못한다 | [python.org](https://www.python.org/downloads/)에서 직접 설치한 뒤 설치.bat을 다시 실행한다. Microsoft Store판은 쓸 수 없다. |
+| "설치하고 로그인"이 실패한다 | 인터넷 연결을 확인하고 다시 누른다. 계속 안 되면 옆의 "설치 안내"를 따라 직접 설치한 뒤 "다시 확인"을 누른다. |
+| 로그인했는데도 "확인 필요"가 나온다 | 요금제가 해당 서비스를 지원하는지 확인하고 "다시 확인"을 누른다. |
+| Claude가 "수집 중단"으로 나온다 | CLI를 업데이트한 뒤 `%LOCALAPPDATA%\ai-usage-widget\claude-blocked` 파일을 지운다. |
+| 아이콘이 사라졌다 | 설치.bat을 다시 실행한다. 설정은 그대로 남는다. 오류는 `%LOCALAPPDATA%\ai-usage-widget\tray.log`에 남는다. |
 
-## 제거
+## 업데이트와 제거
 
-```
-powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 -Uninstall
-```
-
-남은 설정과 데이터는 `%LOCALAPPDATA%\ai-usage-widget` 폴더를 지우면 없어진다.
+- **업데이트:** 새 ZIP을 내려받아 설치.bat을 다시 실행한다.
+- **제거:** 내려받은 폴더의 제거.bat을 더블클릭한다. 남은 설정은 `%LOCALAPPDATA%\ai-usage-widget` 폴더를 지우면 없어진다. 함께 설치한 Python과 서비스 프로그램은 윈도우 설정이나 각 서비스의 안내에 따라 따로 지운다.
 
 ## 개인정보
 
-- 위젯은 로그인 정보나 토큰을 읽거나 저장하지 않는다. 각 서비스의 공식 CLI를 실행해 결과만 읽는다.
+- 위젯은 로그인 정보나 토큰을 읽거나 저장하지 않는다. 로그인은 각 서비스의 공식 프로그램(CLI)과 브라우저에서 이루어지고, 위젯은 그 프로그램을 실행해 결과만 읽는다.
 - 사용률과 설정은 내 PC의 `%LOCALAPPDATA%\ai-usage-widget`에만 저장하고 어디에도 보내지 않는다.
 
 ## 알아둘 점
@@ -94,6 +115,7 @@ python -m collector.main --once      # 한 번 수집해 저장
 python -m collector.main --dry-run   # 가짜 데이터를 화면에만 출력
 ```
 
+- `설치.bat`은 프로그램을 `%LOCALAPPDATA%\ai-usage-widget\app`에 복사해 실행한다. 코드를 고친 뒤에는 다시 실행해야 위젯에 반영된다.
 - `collector/`는 CLI를 실행해 `usage.json`을 만들고, `display/`는 그 파일을 읽어 보여 준다.
 - `usage.json`의 `status`는 `ok`, `stale`(60분 이내의 마지막 성공값), `error`, `unsupported`(CLI 없음) 중 하나다.
 - `AI_USAGE_WIDGET_DATA_DIR`로 저장 폴더를, `AI_USAGE_WIDGET_CLAUDE_BIN`, `_CODEX_BIN`, `_AGY_BIN`으로 CLI 경로를 바꿀 수 있다.

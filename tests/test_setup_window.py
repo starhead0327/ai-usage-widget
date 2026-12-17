@@ -1,6 +1,7 @@
 """서비스 선택 창 테스트. CLI는 실행하지 않는다."""
 
 import sys
+import threading
 import time
 
 import pytest
@@ -11,7 +12,7 @@ if sys.platform != "win32":
 
 from collector import cli, config, storage
 from collector.providers.base import Metric, Provider
-from display.windows import setup_window
+from display.windows import services, setup_window
 from display.windows.tray_app import create_root
 
 
@@ -50,9 +51,9 @@ def setup(tmp_path, monkeypatch):
     )
     window.saved = saved
 
-    def finish_check():
+    def finish_check(count=3):
         deadline = time.monotonic() + 5
-        while len(results) < 3 and time.monotonic() < deadline:
+        while len(results) < count and time.monotonic() < deadline:
             time.sleep(0.01)
         while results:
             action, *args = results.pop()
@@ -77,8 +78,11 @@ def test_first_run_preselects_available_services(setup):
         "chatgpt": False,
         "antigravity": False,
     }
-    assert [row.status["text"] for row in rows.values()] == ["사용 가능", "확인 필요", "CLI 설치 필요"]
-    assert "agy login" in rows["antigravity"].detail["text"]
+    assert [row.status["text"] for row in rows.values()] == ["사용 가능", "확인 필요", "설치 필요"]
+    assert [row.connect["text"] for row in rows.values() if row.connect.winfo_manager()] == [
+        "로그인",
+        "설치하고 로그인",
+    ]
     assert rows["antigravity"].link.winfo_manager() and not rows["chatgpt"].link.winfo_manager()
 
 
@@ -199,3 +203,40 @@ def test_late_check_result_after_close_is_ignored(setup):
     setup.finish_check()
     setup.open()
     assert setup.window
+
+
+def test_connect_button_runs_console_then_rechecks(setup, monkeypatch):
+    opened, release = [], threading.Event()
+
+    def console(service_id):
+        opened.append(service_id)
+        release.wait(5)
+
+    monkeypatch.setattr(services, "connect_in_console", console)
+    setup.open()
+    setup.finish_check()
+    row = setup.rows["antigravity"]
+    row.connect.invoke()
+    setup.connect("antigravity")  # 두 번 눌러도 창은 하나만 연다
+    assert row.selected.get() and not row.connect.winfo_manager()
+    setup.check()  # 진행 중인 서비스는 빼고 확인한다
+    setup.finish_check(2)
+    assert row.status["text"] == "진행 중..."
+
+    provider = next(p for p in setup.providers if p.id == "antigravity")
+    provider.outcome = [Metric("주간 한도", 1.0)]
+    release.set()
+    setup.finish_check(1)  # 창이 닫힘
+    setup.finish_check(1)  # 다시 확인한 결과
+    assert opened == ["antigravity"]
+    assert row.status["text"] == "사용 가능" and not row.detail.winfo_manager()
+
+
+def test_connect_finishing_after_window_closed(setup, monkeypatch):
+    monkeypatch.setattr(services, "connect_in_console", lambda service_id: None)
+    setup.open()
+    setup.finish_check()
+    setup.rows["chatgpt"].connect.invoke()
+    setup.close()
+    setup.finish_check(1)
+    assert setup.window is None and not setup.connecting

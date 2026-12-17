@@ -1,6 +1,7 @@
 """사용할 서비스와 요금제를 고르는 창. 처음 실행할 때와 메뉴에서 연다."""
 
 import ctypes
+import logging
 import threading
 import tkinter as tk
 import webbrowser
@@ -13,7 +14,8 @@ from PIL import Image, ImageDraw, ImageTk
 from collector import config, storage
 from collector.providers import Provider, all_providers
 from collector.providers.base import ProviderResult
-from display.windows import panel
+from display.windows import panel, services
+from display.windows.services import AUTO, SERVICES, Service
 from display.windows.window import monitor_at
 
 FONT = "Malgun Gothic"
@@ -22,35 +24,9 @@ OK_COLOR = panel.LEVEL_COLORS["normal"]
 WARN_COLOR = panel.LEVEL_COLORS["warning"]
 PLANS_PER_ROW = 4
 MAX_HEIGHT = 740  # 세 서비스를 모두 고르고 안내까지 나올 때의 높이(배율 100% 기준)
-AUTO = ""  # 요금제를 CLI가 알려 주는 값 그대로 쓴다
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 
-
-@dataclass(frozen=True)
-class Service:
-    plans: tuple[str, ...]
-    login: str  # 로그인할 때 터미널에서 실행할 명령
-    install_url: str
-
-
-# 요금제 이름은 2026-12-17에 각 서비스의 공식 요금 안내에서 확인했다.
-SERVICES = {
-    "claude": Service(
-        ("Pro", "Max 5x", "Ultra", "Team", "Enterprise"),
-        "claude",
-        "https://code.claude.com/docs/en/setup",
-    ),
-    "chatgpt": Service(
-        (AUTO, "Free", "Go", "Plus", "Pro 100", "Pro 200", "Pro 500", "Business", "Enterprise"),
-        "codex login",
-        "https://learn.chatgpt.com/docs/codex/cli",
-    ),
-    "antigravity": Service(
-        ("Free", "Google AI Plus", "Google AI Pro", "Google AI Ultra"),
-        "agy login",
-        "https://antigravity.google/docs/getting-started?tab=cli",
-    ),
-}
+log = logging.getLogger("setup")
 
 
 @dataclass
@@ -62,6 +38,7 @@ class Row:
     status: tk.Label
     detail: tk.Label
     link: tk.Label
+    connect: tk.Button
     plan_area: tk.Frame
     plans: dict[str, tk.BooleanVar] = field(default_factory=dict)
     plan_buttons: dict[str, tk.Checkbutton] = field(default_factory=dict)
@@ -87,6 +64,7 @@ class SetupWindow:
         self.touched = False  # 사용자가 직접 고르기 시작했는지
         self.check_id = 0
         self.checking: set[str] = set()  # 아직 결과가 오지 않은 서비스
+        self.connecting: set[str] = set()  # 설치·로그인 창이 열려 있는 서비스
 
     # --- 열고 닫기 ---
 
@@ -218,14 +196,16 @@ class SetupWindow:
         link = self.text(header, "설치 안내", 12, ACCENT, cursor="hand2", takefocus=True)
         for event in ("<Button-1>", "<Return>", "<space>"):
             # Return이 창 전체의 저장 동작으로 이어지지 않게 멈춘다.
-            link.bind(event, lambda event: webbrowser.open(service.install_url) and "break")
+            link.bind(event, lambda event: webbrowser.open(service.guide) and "break")
+        connect = self.button(header, "", lambda: self.connect(provider.id), ACCENT, "#FFFFFF")
+        connect.configure(font=self.font(12, "bold"), padx=self.px(10), pady=self.px(2))
         detail = self.text(card, "", 11.5, WARN_COLOR, justify="left", wraplength=self.px(400))
 
         plan_area = tk.Frame(card, background=panel.CARD)
         self.text(plan_area, "요금제", 11.5, panel.MUTED).grid(
             row=0, column=0, sticky="w", pady=(self.px(8), self.px(2))
         )
-        row = Row(service, selected, status, detail, link, plan_area)
+        row = Row(service, selected, status, detail, link, connect, plan_area)
         current = settings.plans.get(provider.id, AUTO)
         names = list(service.plans)
         if current and current not in names:
@@ -363,15 +343,23 @@ class SetupWindow:
     # --- 사용 가능 여부 확인 ---
 
     def check(self) -> None:
-        """실제 수집과 같은 방법으로 확인해, 여기서 되면 위젯에서도 된다."""
-        self.check_id += 1
-        self.checking = {provider.id for provider in self.providers}
-        self.again.configure(state="disabled")  # 누를 때마다 CLI가 겹쳐 실행되지 않게
+        self.check_id += 1  # 앞선 확인의 늦은 결과는 버린다
+        self.checking.clear()
         for provider in self.providers:
-            row = self.rows[provider.id]
+            self.check_service(provider)
+
+    def check_service(self, provider: Provider) -> None:
+        """실제 수집과 같은 방법으로 확인해, 여기서 되면 위젯에서도 된다."""
+        row = self.rows[provider.id]
+        for widget in (row.connect, row.link, row.detail):
+            widget.pack_forget()
+        if provider.id in self.connecting:
+            row.status.configure(text="진행 중...", foreground=panel.MUTED)
+            self.show_detail(row, "새로 열린 창의 안내를 따르세요. 끝나면 자동으로 다시 확인합니다.")
+        else:
+            self.checking.add(provider.id)
+            self.again.configure(state="disabled")  # 누를 때마다 CLI가 겹쳐 실행되지 않게
             row.status.configure(text="확인 중...", foreground=panel.MUTED)
-            row.link.pack_forget()
-            row.detail.pack_forget()
             threading.Thread(
                 target=self.check_one, args=(self.check_id, provider), daemon=True
             ).start()
@@ -395,16 +383,49 @@ class SetupWindow:
                 self.show_plans(row)
             return
         if result.status == "unsupported":
-            row.status.configure(text="CLI 설치 필요", foreground=WARN_COLOR)
+            row.status.configure(text="설치 필요", foreground=WARN_COLOR)
+            row.connect.configure(text="설치하고 로그인")
             row.link.pack(side="right", padx=(0, self.px(10)))
-            detail = f"설치한 뒤 터미널에서 {row.service.login} 명령으로 로그인하세요."
+            detail = (
+                f"{row.service.note}버튼을 누르면 공식 프로그램({row.service.command})을 설치하고 "
+                "브라우저에서 로그인합니다."
+            )
         else:
             row.status.configure(text="확인 필요", foreground=WARN_COLOR)
-            detail = f"{result.error}\n로그인: 터미널에서 {row.service.login} 실행"
-        row.detail.configure(text=detail)
+            row.connect.configure(text="로그인")
+            detail = f"{result.error}\n로그인하지 않았다면 로그인 버튼을 누르세요."
+        row.connect.pack(side="right", padx=(0, self.px(10)))
+        self.show_detail(row, detail)
+
+    def show_detail(self, row: Row, text: str) -> None:
+        row.detail.configure(text=text)
         row.plan_area.pack_forget()  # 안내가 요금제보다 위에 오도록 다시 쌓는다
         row.detail.pack(anchor="w", pady=(self.px(6), 0))
         self.show_plans(row)
+
+    # --- 설치와 로그인 ---
+
+    def connect(self, service_id: str) -> None:
+        if service_id in self.connecting:
+            return
+        self.connecting.add(service_id)
+        row = self.rows[service_id]
+        row.selected.set(True)
+        self.check_service(next(p for p in self.providers if p.id == service_id))
+        threading.Thread(target=self.run_connect, args=(service_id,), daemon=True).start()
+
+    def run_connect(self, service_id: str) -> None:
+        try:
+            services.connect_in_console(service_id)
+        except OSError:
+            log.exception("설치·로그인 창을 열지 못함")
+        finally:
+            self.on_tk(self.connected, service_id)
+
+    def connected(self, service_id: str) -> None:
+        self.connecting.discard(service_id)
+        if self.window:
+            self.check_service(next(p for p in self.providers if p.id == service_id))
 
 
 def checkbox(size: int, checked: bool) -> Image.Image:

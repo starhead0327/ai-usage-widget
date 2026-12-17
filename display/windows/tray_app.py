@@ -22,10 +22,10 @@ from pystray._util import win32
 from collector import config, storage
 from display import summary as view
 from display.windows import panel
+from display.windows.services import ROOT
 from display.windows.setup_window import SetupWindow
 from display.windows.window import PanelWindow
 
-ROOT = Path(__file__).resolve().parents[2]
 POLL_SEC = 15
 COLLECT_TIMEOUT_SEC = 180
 ICON_SIZE = 64
