@@ -31,7 +31,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
 ## 트레이 사용법
 
 - 아이콘의 막대는 위에서부터 Claude 5시간 한도, ChatGPT 주간 한도, Antigravity의 Gemini 한도다. Gemini는 5시간과 주간 중 더 많이 쓴 쪽을 보여 준다.
-- 막대 색은 Claude 주황, ChatGPT 흰색, Antigravity 파랑이다. 테두리만 있는 막대는 값을 모른다는 뜻이다.
+- 막대 색은 Claude 주황, ChatGPT 흰색, Antigravity 파랑이고, 90% 이상이면 빨강으로 바뀐다. 테두리만 있는 막대는 값을 모른다는 뜻이다.
 - 막대가 회색이고 주황 점이 있으면 15분 넘게 갱신되지 않은 것이다.
 - 마우스를 올리면 세 한도의 숫자가 나온다.
 - 왼쪽 클릭하면 전체 한도와 리셋까지 남은 시간을 보여 주는 패널이 열린다. 바깥을 누르거나 Esc를 누르면 닫힌다.
