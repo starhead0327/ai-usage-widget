@@ -240,3 +240,17 @@ def test_connect_finishing_after_window_closed(setup, monkeypatch):
     setup.close()
     setup.finish_check(1)
     assert setup.window is None and not setup.connecting
+    assert setup.saved == [1]  # 바로 다시 수집한다
+
+
+def test_reopening_while_connecting_keeps_service_selected(setup, monkeypatch):
+    storage.save_settings(storage.Settings(["claude"]), config.settings_path())
+    release = threading.Event()
+    monkeypatch.setattr(services, "connect_in_console", lambda service_id: release.wait(5))
+    setup.open()
+    setup.finish_check()
+    setup.rows["chatgpt"].connect.invoke()
+    setup.close()
+    setup.open()
+    assert setup.rows["chatgpt"].selected.get()
+    release.set()

@@ -3,7 +3,7 @@ AI 사용량 위젯을 현재 사용자 계정에 설치한다. 관리자 권한
   설치·재설치: 설치.bat 더블클릭 또는 powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
   제거:        제거.bat 더블클릭 또는 같은 명령에 -Uninstall
 #>
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$Pause)
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'AI Usage Widget - Collect'
@@ -14,10 +14,27 @@ $Venv = Join-Path $DataDir 'venv'
 $Python = Join-Path $Venv 'Scripts\python.exe'
 $Pythonw = Join-Path $Venv 'Scripts\pythonw.exe'
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'AI Usage Widget.lnk'
+$StartMenu = [Environment]::GetFolderPath('Programs')
+$RunShortcut = Join-Path $StartMenu 'AI Usage Widget.lnk'
+$UninstallShortcut = Join-Path $StartMenu 'AI Usage Widget - Uninstall.lnk'
 $PythonHelp = 'Python 3.11 이상이 필요합니다. https://www.python.org/downloads/ 에서 설치한 뒤 다시 실행하세요.'
 
 function Assert-ExitCode([string]$What) {
     if ($LASTEXITCODE -ne 0) { throw "$What 실패(종료 코드 $LASTEXITCODE)" }
+}
+
+function Save-Shortcut([string]$Path, [string]$Target, [string]$Arguments, [string]$Folder) {
+    $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    $Link.TargetPath = $Target
+    $Link.Arguments = $Arguments
+    $Link.WorkingDirectory = $Folder
+    $Link.Description = 'AI 사용량 위젯'
+    $Link.Save()
+}
+
+function Wait-Enter {
+    # 시작 메뉴에서 실행하면 창이 바로 닫혀 결과를 읽을 수 없다.
+    if ($Pause) { Read-Host 'Enter를 누르면 창이 닫힙니다' | Out-Null }
 }
 
 function Stop-Widget {
@@ -57,23 +74,32 @@ function Install-Python {
     winget install --id Python.Python.3.14 -e --source winget --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Host
 }
 
+# trap은 적힌 위치와 관계없이 아래 전체에 적용된다.
+trap {
+    if ($Uninstall) {
+        Write-Host "제거 실패: $_" -ForegroundColor Red
+    } else {
+        # 설치가 중간에 실패하면 기존 트레이 앱을 다시 띄운다.
+        if (Test-Path $Shortcut) { Start-Process $Shortcut }
+        Write-Host "설치 실패: $_" -ForegroundColor Red
+    }
+    Wait-Enter
+    exit 1
+}
+
 if ($Uninstall) {
     Stop-Widget
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
-    if (Test-Path $Shortcut) { Remove-Item $Shortcut }
-    foreach ($Folder in $App, $Venv) { if (Test-Path $Folder) { Remove-Item $Folder -Recurse -Force } }
+    foreach ($Item in $Shortcut, $App, $Venv, $RunShortcut, $UninstallShortcut) {
+        if (Test-Path $Item) { Remove-Item $Item -Recurse -Force }
+    }
     Write-Host "위젯을 제거했습니다. 설정과 사용량 기록은 남아 있습니다: $DataDir"
+    Wait-Enter
     exit 0
 }
 
-# 설치가 중간에 실패하면 기존 트레이 앱을 다시 띄운다.
-trap {
-    if (Test-Path $Shortcut) { Start-Process $Shortcut }
-    Write-Host "설치 실패: $_" -ForegroundColor Red
-    exit 1
-}
 Stop-Widget   # 실행 중이면 패키지 파일이 잠겨 갱신할 수 없다
 
 # 1. 프로그램 복사 (내려받은 폴더를 지우거나 옮겨도 계속 동작하도록)
@@ -81,7 +107,7 @@ if ($Root -ne $App) {
     New-Item -ItemType Directory -Force $App | Out-Null
     Remove-Item "$App\*" -Recurse -Force
     foreach ($Item in 'collector', 'display', 'scripts', 'requirements.txt') {
-        Copy-Item (Join-Path $Root $Item) $App -Recurse
+        Copy-Item -LiteralPath (Join-Path $Root $Item) $App -Recurse   # 경로에 [ ]가 있어도 복사
     }
 }
 
@@ -100,6 +126,14 @@ if (-not (Test-Venv)) {
 & $Python -m pip install --quiet --disable-pip-version-check -r (Join-Path $App 'requirements.txt')
 Assert-ExitCode '패키지 설치'
 
+# 실행할 수 없는데 설치했다고 알리지 않도록 먼저 불러 본다.
+Push-Location $App
+try { & $Python -c "import display.windows.tray_app" }
+finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) {
+    throw '위젯을 실행할 수 없습니다. 윈도우의 스마트 앱 컨트롤이나 백신이 파일을 막았을 수 있습니다. README의 문제 해결을 확인하세요.'
+}
+
 # 3. 주기 수집 (주기는 collector/config.py에서 관리)
 Push-Location $App
 try { $Minutes = [int](& $Python -c "from collector import config; print(config.COLLECT_INTERVAL_MIN)") }
@@ -114,13 +148,11 @@ $Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" 
 Register-ScheduledTask -Force -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
     -Principal $Principal -Description 'AI 서비스 사용량을 usage.json에 저장' | Out-Null
 
-# 4. 로그인 시 트레이 앱 자동 실행
-$Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-$Link.TargetPath = $Pythonw
-$Link.Arguments = '-m display.windows.tray_app'
-$Link.WorkingDirectory = $App
-$Link.Description = 'AI 사용량 위젯'
-$Link.Save()
+# 4. 로그인 시 트레이 앱 자동 실행, 시작 메뉴의 실행과 제거
+Save-Shortcut $Shortcut $Pythonw '-m display.windows.tray_app' $App
+Save-Shortcut $RunShortcut $Pythonw '-m display.windows.tray_app' $App
+$Script = Join-Path $App 'scripts\install_windows.ps1'
+Save-Shortcut $UninstallShortcut (Get-Command powershell.exe).Source "-NoProfile -ExecutionPolicy Bypass -File `"$Script`" -Uninstall -Pause" $DataDir
 
 # 5. 바로 시작 (로그인할 때와 같은 바로가기로 실행)
 Start-Process $Shortcut

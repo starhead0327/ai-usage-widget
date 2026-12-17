@@ -185,6 +185,7 @@ class SetupWindow:
 
         settings = self.settings
         chosen = settings.services is not None and provider.id in settings.services
+        chosen = chosen or provider.id in self.connecting  # 연결하는 동안 창을 다시 연 경우
         selected = tk.BooleanVar(self.window, chosen)
         box = self.checkbutton(
             header, provider.name, selected, provider.id, lambda: self.select(provider.id)
@@ -355,7 +356,7 @@ class SetupWindow:
             widget.pack_forget()
         if provider.id in self.connecting:
             row.status.configure(text="진행 중...", foreground=panel.MUTED)
-            self.show_detail(row, "새로 열린 창의 안내를 따르세요. 끝나면 자동으로 다시 확인합니다.")
+            self.show_detail(row, "새로 열린 창의 안내를 따르세요. 다시 시도하려면 그 창을 닫으세요.")
         else:
             self.checking.add(provider.id)
             self.again.configure(state="disabled")  # 누를 때마다 CLI가 겹쳐 실행되지 않게
@@ -426,6 +427,8 @@ class SetupWindow:
         self.connecting.discard(service_id)
         if self.window:
             self.check_service(next(p for p in self.providers if p.id == service_id))
+        else:
+            self.on_saved()  # 연결하는 동안 저장하고 닫았으면 바로 다시 수집한다
 
 
 def checkbox(size: int, checked: bool) -> Image.Image:

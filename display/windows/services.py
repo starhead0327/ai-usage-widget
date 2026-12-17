@@ -87,12 +87,14 @@ def install(service: Service) -> None:
             f"irm {service.installer} | iex",
         ],
         env={**cli.child_env(), "CODEX_NON_INTERACTIVE": "1"},  # 설치 중의 선택 질문을 건너뛴다
+        cwd=config.data_dir(),  # 설치 중에 위젯을 제거해도 app 폴더가 잠기지 않게
         check=False,
     )
 
 
 def connect(service: Service) -> bool:
     print(f"=== {service.name} 연결 ===\n")
+    config.data_dir().mkdir(parents=True, exist_ok=True)
     if not installed(service):
         print("[1/2] 공식 설치 프로그램을 내려받아 설치합니다. 몇 분 걸릴 수 있습니다.")
         print(f"      {service.installer}\n", flush=True)
@@ -102,8 +104,8 @@ def connect(service: Service) -> bool:
             print(f"직접 설치하는 방법: {service.guide}")
             return False
     print("\n[2/2] 브라우저가 열리면 로그인하세요.")
-    print("      로그인이 끝날 때까지 이 창을 닫지 마세요.\n", flush=True)
-    config.data_dir().mkdir(parents=True, exist_ok=True)
+    print("      로그인이 끝날 때까지 이 창을 닫지 마세요.")
+    print("      브라우저를 닫아 버렸다면 이 창을 닫고 설정 창의 버튼을 다시 누르세요.\n", flush=True)
     result = subprocess.run(
         [cli.find(service.command), *service.login],
         env=cli.child_env(),
