@@ -125,8 +125,8 @@ def icon_summary(pct, outdated=False) -> view.Summary:
 
 def filled_columns(image) -> int:
     """첫 번째 막대의 가운데 줄에서 채워진 칸 수."""
-    colors = [ImageColor.getrgb(c) for c in panel.LEVEL_COLORS.values()]
-    return sum(image.getpixel((x, 13))[:3] in colors for x in range(64))
+    color = ImageColor.getrgb(tray_app.BAR_COLORS["Claude"])
+    return sum(image.getpixel((x, 13))[:3] == color for x in range(64))
 
 
 def test_icon_bar_length_follows_usage():
@@ -135,6 +135,11 @@ def test_icon_bar_length_follows_usage():
     assert 0 < lengths[2] < 10
     assert abs(lengths[3] - 26) <= 1
     assert lengths[4] >= 50
+
+
+def test_every_icon_bar_has_its_own_color():
+    names = [name for name, _ in view.Summary().icon_bars()]
+    assert len({tray_app.BAR_COLORS[name] for name in names}) == 3
 
 
 def test_icon_marks_outdated_data():

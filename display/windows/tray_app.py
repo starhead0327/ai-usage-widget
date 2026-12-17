@@ -31,6 +31,7 @@ ICON_SIZE = 64
 TOOLTIP_MAX = 127  # 윈도우 툴팁 길이 제한
 SMOOTH = 4  # 크게 그린 뒤 줄여 가장자리를 매끈하게 한다
 BAR_TRACK = "#5A5E69"
+BAR_COLORS = {"Claude": "#F5824A", "ChatGPT": "#FFFFFF", "Gemini": "#4C8DFF"}
 OUTDATED_COLOR = "#B4B8C2"
 ERROR_ALREADY_EXISTS = 183
 
@@ -198,7 +199,7 @@ def draw_icon(summary: view.Summary) -> Image.Image:
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((0, 0, size - 1, size - 1), 12 * SMOOTH, panel.BACKGROUND)
     left, right, height = 6 * SMOOTH, size - 6 * SMOOTH, 14 * SMOOTH
-    for index, (_, limit) in enumerate(summary.icon_bars()):
+    for index, (name, limit) in enumerate(summary.icon_bars()):
         top = (6 + index * 19) * SMOOTH
         box = (left, top, right - 1, top + height - 1)
         if limit is None:
@@ -211,7 +212,7 @@ def draw_icon(summary: view.Summary) -> Image.Image:
             mask = Image.new("L", (size, size), 0)
             ImageDraw.Draw(mask).rounded_rectangle(box, 4 * SMOOTH, 255)
             mask.paste(0, (left + width, 0, size, size))
-            color = OUTDATED_COLOR if summary.outdated else panel.LEVEL_COLORS[limit.level]
+            color = OUTDATED_COLOR if summary.outdated else BAR_COLORS[name]
             image.paste(color, (0, 0), mask)
     if summary.outdated:
         dot = tuple(v * SMOOTH for v in (42, 0, 63, 21))
