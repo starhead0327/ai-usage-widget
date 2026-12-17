@@ -1,7 +1,7 @@
 # AI 사용량 위젯
 
-Claude, ChatGPT, Antigravity의 사용량 한도를 모아 `usage.json` 하나로 저장한다.
-현재 수집기(Phase 1)까지 구현했다. 윈도우 트레이와 맥 메뉴바 표시는 아직 없다.
+Claude, ChatGPT, Antigravity의 사용량 한도를 윈도우 트레이에서 한눈에 보여 준다.
+맥 메뉴바 표시(Phase 3)는 아직 없다.
 
 ## 준비
 
@@ -14,13 +14,35 @@ Claude, ChatGPT, Antigravity의 사용량 한도를 모아 `usage.json` 하나�
 | ChatGPT | Codex CLI (`codex`) | ChatGPT 계정 |
 | Antigravity | Antigravity CLI (`agy`) 1.5.22 이상 | Google 계정 |
 
+## 윈도우 설치
+
+프로젝트 폴더에서 실행한다. 관리자 권한은 필요 없다.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
+```
+
+- 전용 가상환경을 `%LOCALAPPDATA%\ai-usage-widget\venv`에 만든다.
+- 작업 스케줄러에 10분 주기 수집(`AI Usage Widget - Collect`)을 등록한다.
+- 시작프로그램에 트레이 앱을 등록하고 바로 실행한다.
+
+프로젝트 폴더를 옮기거나 코드를 고쳤으면 다시 실행한다. 제거하려면 끝에 `-Uninstall`을 붙인다.
+
+## 트레이 사용법
+
+- 아이콘 숫자는 모든 한도 중 가장 높은 사용률이다.
+- 파랑은 70% 미만, 주황은 70% 이상, 빨강은 90% 이상이다.
+- 회색 바탕에 주황 점이 있으면 15분 넘게 갱신되지 않은 것이다.
+- 클릭하면 전체 한도와 리셋까지 남은 시간, "지금 새로고침", "종료"가 나온다.
+- 아이콘이 숨겨져 있으면 작업 표시줄의 `^`를 열어 작업 표시줄로 끌어다 놓는다.
+
+오류는 `%LOCALAPPDATA%\ai-usage-widget\tray.log`에 남는다.
+
+## 수집기만 실행
+
 ```
 python -m pip install -r requirements.txt
 ```
-
-## 실행
-
-프로젝트 폴더에서 실행한다.
 
 ```
 python -m collector.main --once      # 실제 계정으로 한 번 수집해 저장
@@ -55,6 +77,7 @@ python -m collector.main --dry-run   # 인증 없이 가짜 데이터를 화면�
 
 - Claude는 사람이 읽는 문장을 파싱하므로 CLI 문구가 바뀌면 `error`가 될 수 있다.
 - ChatGPT 값은 유료 플랜의 공유 사용량이다. Instant 텍스트 답변은 포함되지 않는다.
+- Claude의 `/usage`가 모델 호출로 처리되면 한도를 계속 쓰지 않도록 수집을 멈춘다. CLI를 점검한 뒤 저장 폴더의 `claude-blocked` 파일을 지우면 재개한다.
 - 수집 주기는 10분을 권장한다. 너무 자주 조회하면 차단될 수 있다.
 
 ## 환경 변수 (선택)
