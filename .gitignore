@@ -1,0 +1,22 @@
+# 비밀 정보
+.env
+.env.*
+
+# 실행 결과 (개인 사용량)
+usage.json
+*.tmp
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# 임시 스크립트
+sandbox/
+
+# OS
+.DS_Store
+Thumbs.db
