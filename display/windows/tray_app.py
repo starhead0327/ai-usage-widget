@@ -19,9 +19,10 @@ import pystray
 from PIL import Image, ImageDraw
 from pystray._util import win32
 
-from collector import config
+from collector import config, storage
 from display import summary as view
 from display.windows import panel
+from display.windows.setup_window import SetupWindow
 from display.windows.window import PanelWindow
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,10 +88,14 @@ class App:
         self.refreshing = threading.Lock()
         self.updating = threading.Lock()
         self.refresh_failed = False
+        self.refresh_again = False
         self.shown = None
         self.root = create_root()
         self.root.withdraw()
         self.panel = PanelWindow(self.root, self.load, self.refreshing.locked, self.refresh)
+        self.setup = SetupWindow(
+            self.root, self.on_tk, self.settings_saved, lambda: draw_icon(self.load())
+        )
         self.icon = TrayIcon("ai-usage-widget", menu=pystray.Menu(self.menu_items))
         self.icon.on_click = lambda x, y: self.on_tk(self.panel.toggle, x, y)
         self.update()
@@ -98,6 +103,8 @@ class App:
     def run(self) -> None:
         """Tk는 메인 스레드에서, 트레이 아이콘은 별도 스레드에서 돈다."""
         self.icon.run_detached(setup=self.poll)
+        if storage.load_settings(config.settings_path()).services is None:
+            self.root.after(500, self.setup.open)  # 처음 실행
         try:
             self.root.mainloop()
         finally:
@@ -148,7 +155,13 @@ class App:
         else:
             failed = " (지난 시도 실패)" if self.refresh_failed else ""
             yield pystray.MenuItem(f"지금 새로고침{failed}", lambda: self.refresh())
+        yield pystray.MenuItem("서비스·요금제 설정", lambda: self.on_tk(self.setup.open))
         yield pystray.MenuItem("종료", lambda: self.quit())
+
+    def settings_saved(self) -> None:
+        self.update()
+        self.refresh_again = True  # 이미 수집 중이면 바뀐 설정으로 한 번 더 수집한다
+        self.refresh()
 
     def refresh(self) -> None:
         if self.refreshing.acquire(blocking=False):
@@ -156,6 +169,7 @@ class App:
             threading.Thread(target=self._refresh, daemon=True).start()
 
     def _refresh(self) -> None:
+        self.refresh_again = False
         try:
             before = self.load().updated_at
             subprocess.run(
@@ -177,6 +191,8 @@ class App:
         finally:
             self.refreshing.release()
             self.on_tk(self.panel.redraw)
+        if self.refresh_again:
+            self.refresh()
 
     def quit(self) -> None:
         self.on_tk(self.root.quit)
@@ -194,14 +210,19 @@ def create_root() -> tk.Tk:
 
 
 def draw_icon(summary: view.Summary) -> Image.Image:
-    """한도 세 개를 가로 막대로 쌓는다. 작업 표시줄에서는 16-32픽셀로 줄어든다."""
+    """선택한 서비스의 한도를 가로 막대로 쌓는다. 작업 표시줄에서는 16-32픽셀로 줄어든다."""
+    bars = summary.icon_bars()
     size = ICON_SIZE * SMOOTH
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((0, 0, size - 1, size - 1), 12 * SMOOTH, panel.BACKGROUND)
-    left, right, height = 6 * SMOOTH, size - 6 * SMOOTH, 14 * SMOOTH
-    for index, (name, limit) in enumerate(summary.icon_bars()):
-        top = (6 + index * 19) * SMOOTH
+    left, right = 6 * SMOOTH, size - 6 * SMOOTH
+    # 막대가 적으면 두껍게 그리고 세로 가운데에 모은다.
+    gap = 5 if len(bars) > 2 else 8
+    height = {1: 24, 2: 20}.get(len(bars), 14) * SMOOTH
+    start = (size - len(bars) * height - (len(bars) - 1) * gap * SMOOTH) // 2
+    for index, (name, limit) in enumerate(bars):
+        top = start + index * (height + gap * SMOOTH)
         box = (left, top, right - 1, top + height - 1)
         if limit is None:
             draw.rounded_rectangle(box, 4 * SMOOTH, outline=BAR_TRACK, width=2 * SMOOTH)

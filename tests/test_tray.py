@@ -10,7 +10,7 @@ from PIL import ImageColor
 if sys.platform != "win32":
     pytest.skip("윈도우 전용", allow_module_level=True)
 
-from collector import config
+from collector import config, storage
 from collector.main import fake_report
 from display import summary as view
 from display.windows import panel, tray_app
@@ -41,7 +41,39 @@ def test_update_follows_file(app):
 
 
 def test_right_click_menu(app):
-    assert texts(app) == ["지금 새로고침", "종료"]
+    assert texts(app) == ["지금 새로고침", "서비스·요금제 설정", "종료"]
+
+
+def test_saved_settings_apply_to_icon_and_recollect(app, monkeypatch):
+    runs = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: runs.append(1))
+    monkeypatch.setattr(tray_app.threading, "Thread", FakeThread)
+    storage.save_settings(storage.Settings(["claude"]), config.settings_path())
+    app.refreshing.acquire()  # 이미 수집 중
+    app.settings_saved()
+    assert app.icon.title == "Claude 값 없음\n갱신 지연"
+    assert runs == []
+    app.refreshing.release()
+    app.refreshing.acquire()
+    app.refresh_again = True
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (runs.append(1), again(app, runs)))
+    app._refresh()
+    assert len(runs) == 2  # 수집 중에 설정이 바뀌면 한 번 더 수집한다
+
+
+def again(app, runs) -> None:
+    if len(runs) == 1:
+        app.settings_saved()
+
+
+class FakeThread:
+    """스레드 대신 바로 실행한다."""
+
+    def __init__(self, target, args=(), daemon=None):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
 
 
 def test_refresh_runs_collector_and_reports_failure(app, monkeypatch):
@@ -121,6 +153,17 @@ def icon_summary(pct, outdated=False) -> view.Summary:
     limits = [] if pct is None else [view.Limit("5시간 한도", pct, "")]
     card = view.Card("claude", "Claude", None, "", limits, [])
     return view.Summary(cards=[card], outdated=outdated)
+
+
+@pytest.mark.parametrize("services", [["claude"], ["claude", "chatgpt"], None])
+def test_icon_draws_one_bar_per_chosen_service(services):
+    summary = icon_summary(None)
+    summary.settings.services = services
+    image = tray_app.draw_icon(summary)
+    track = ImageColor.getrgb(tray_app.BAR_TRACK)
+    column = [image.getpixel((32, y))[:3] == track for y in range(64)]
+    edges = sum(1 for above, here in zip([False, *column], column) if here and not above)
+    assert edges == 2 * len(services or "123")  # 값을 모르는 막대는 위아래 테두리만 있다
 
 
 def filled_columns(image, color=tray_app.BAR_COLORS["Claude"]) -> int:

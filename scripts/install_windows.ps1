@@ -51,8 +51,11 @@ Stop-Tray   # 실행 중이면 패키지 파일이 잠겨 갱신할 수 없다
 
 # 1. 전용 가상환경
 if (-not (Test-Venv)) {
-    python -c "import sys; sys.exit(sys.version_info < (3, 11))"
-    Assert-ExitCode 'Python 3.11 이상 확인'
+    # Python이 없으면 명령이 없거나 Microsoft Store 안내용 가짜 실행 파일이 응답한다.
+    try { python -c "import sys; sys.exit(sys.version_info < (3, 11))" 2>$null } catch { $global:LASTEXITCODE = 1 }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Python 3.11 이상이 필요합니다. https://www.python.org/downloads/ 에서 "Add python.exe to PATH"를 켜고 설치한 뒤, PowerShell을 새로 열어 다시 실행하세요.'
+    }
     python -m venv --clear $Venv
     Assert-ExitCode '가상환경 생성'
 }

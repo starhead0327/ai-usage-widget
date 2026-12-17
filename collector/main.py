@@ -6,17 +6,14 @@ python -m collector.main --dry-run   인증 없이 가짜 데이터를 화면에
 
 import argparse
 import json
-import os
 import platform
 import sys
-import tempfile
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import config
+from . import config, storage
 from .providers import Provider, all_providers
 from .providers.base import now_iso
 
@@ -79,26 +76,6 @@ def load_previous(path: Path) -> dict[str, dict]:
         return {}
 
 
-def save(report: dict, path: Path) -> None:
-    """표시 앱이 쓰다 만 파일을 읽지 않도록 임시 파일에 쓴 뒤 교체한다."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="usage-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(report, file, ensure_ascii=False, indent=2)
-        for attempt in range(5):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                # 윈도우에서는 표시 앱이 파일을 읽는 순간 교체가 막힐 수 있다.
-                if attempt == 4:
-                    raise
-                time.sleep(0.2)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
-
-
 def fake_report() -> dict:
     """화면 개발용 가짜 데이터. 네 가지 상태를 모두 담는다."""
     now = datetime.now().astimezone()
@@ -145,8 +122,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     path = config.usage_path()
-    report = collect(all_providers(), lambda: load_previous(path))
-    save(report, path)
+    settings = storage.load_settings(config.settings_path())
+    chosen = [p for p in all_providers() if settings.uses(p.id)]
+    report = collect(chosen or all_providers(), lambda: load_previous(path))
+    storage.write_json(report, path)
     # 작업 스케줄러에서 pythonw로 실행하면 표준 출력이 없다.
     if sys.stdout:
         for p in report["providers"]:

@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from collector.storage import Settings, load_settings
+
 OUTDATED_AFTER = timedelta(minutes=15)
 WARNING_PCT = 70
 DANGER_PCT = 90
 # 아이콘에 위에서부터 표시할 한도: (서비스 id, 한도 이름, 모델군, 표시 이름)
-# 한도 이름이 None이면 그 모델군에서 가장 많이 쓴 한도를 고른다.
+# 한도 이름이 None이거나 계정에 그 한도가 없으면 가장 많이 쓴 한도를 고른다.
 ICON_LIMITS = [
     ("claude", "5시간 한도", None, "Claude"),
     ("chatgpt", "주간 한도", None, "ChatGPT"),
@@ -48,18 +50,23 @@ class Summary:
     cards: list[Card] = field(default_factory=list)
     updated_at: datetime | None = None
     outdated: bool = True
+    settings: Settings = field(default_factory=Settings)
 
     def icon_bars(self) -> list[tuple[str, Limit | None]]:
         """아이콘에 그릴 (표시 이름, 한도) 목록. 값을 모르면 한도가 None이다."""
         bars = []
         for card_id, label, group, name in ICON_LIMITS:
-            known = [
+            if not self.settings.uses(card_id):
+                continue
+            limits = [
                 limit
                 for card in self.cards
                 if card.id == card_id
                 for limit in card.limits
-                if limit.pct is not None and limit.group == group and label in (None, limit.label)
+                if limit.group == group
             ]
+            preferred = [limit for limit in limits if limit.label == label]
+            known = [limit for limit in preferred or limits if limit.pct is not None]
             bars.append((name, max(known, key=lambda limit: limit.pct, default=None)))
         return bars
 
@@ -81,29 +88,25 @@ def level_of(pct: float | None) -> str:
 
 def load(path: Path, now: datetime | None = None) -> Summary:
     """파일이 없거나 깨졌으면 빈 요약을 돌려준다."""
+    settings = load_settings(path.with_name("settings.json"))
     try:
         report = json.loads(path.read_text(encoding="utf-8"))
-        return summarize(report, now, load_plans(path.with_name("settings.json")))
+        return summarize(report, now, settings)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return Summary()
-
-
-def load_plans(path: Path) -> dict[str, str]:
-    """CLI가 알려 주지 않는 요금제 이름을 사용자가 적어 둔 파일에서 읽는다."""
-    try:
-        plans = json.loads(path.read_text(encoding="utf-8-sig"))["plans"]
-        return {str(key): str(value) for key, value in plans.items() if value}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
+        return Summary(settings=settings)
 
 
 def summarize(
-    report: dict, now: datetime | None = None, plans: dict[str, str] | None = None
+    report: dict, now: datetime | None = None, settings: Settings | None = None
 ) -> Summary:
     now = now or datetime.now().astimezone()
     updated_at = datetime.fromisoformat(report["updated_at"])
-    summary = Summary(updated_at=updated_at, outdated=now - updated_at > OUTDATED_AFTER)
+    settings = settings or Settings()
+    outdated = now - updated_at > OUTDATED_AFTER
+    summary = Summary(updated_at=updated_at, outdated=outdated, settings=settings)
     for provider in report["providers"]:
+        if not settings.uses(provider["id"]):
+            continue
         limits = []
         for metric in provider["metrics"]:
             limit = make_limit(metric, now)
@@ -116,7 +119,7 @@ def summarize(
             Card(
                 id=provider["id"],
                 name=provider["name"],
-                plan=(plans or {}).get(provider["id"]) or provider.get("plan"),
+                plan=settings.plans.get(provider["id"]) or provider.get("plan"),
                 age=age_text(now - datetime.fromisoformat(fetched)) if fetched else "",
                 limits=limits,
                 error_lines=[provider["error"]] if provider["error"] else [],

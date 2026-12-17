@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from collector.main import fake_report
+from collector.storage import Settings
 from display import summary as view
 
 NOW = datetime(2030, 1, 10, 12, 0).astimezone()
@@ -24,9 +25,9 @@ def provider(*metrics, status="ok", error=None, **extra) -> dict:
     return {**base, "fetched_at": iso(minutes=-42), "metrics": list(metrics), **extra}
 
 
-def summarize(*providers, age_minutes=1, plans=None) -> view.Summary:
+def summarize(*providers, age_minutes=1, settings=None) -> view.Summary:
     report = {"updated_at": iso(minutes=-age_minutes), "providers": list(providers)}
-    return view.summarize(report, NOW, plans)
+    return view.summarize(report, NOW, settings)
 
 
 def rows(card: view.Card) -> list[tuple]:
@@ -89,7 +90,7 @@ def test_failures_and_age_are_shown():
 
 
 def test_plan_prefers_user_setting():
-    cards = summarize(provider(plan="자동"), plans={"x": "직접 입력"}).cards
+    cards = summarize(provider(plan="자동"), settings=Settings(plans={"x": "직접 입력"})).cards
     assert cards[0].plan == "직접 입력"
     assert summarize(provider(plan="자동")).cards[0].plan == "자동"
     assert summarize(provider()).cards[0].plan is None
@@ -102,12 +103,6 @@ def test_broken_settings_do_not_hide_usage(tmp_path, content):
     if content is not None:
         (tmp_path / "settings.json").write_text(content, encoding="utf-8")
     assert view.load(path).cards[0].plan == "가짜 요금제"
-
-
-def test_settings_file_with_bom(tmp_path):
-    path = tmp_path / "settings.json"
-    path.write_text('{"plans": {"claude": "Max"}}', encoding="utf-8-sig")  # 메모장 저장
-    assert view.load_plans(path) == {"claude": "Max"}
 
 
 def test_outdated_after_15_minutes():
@@ -155,6 +150,26 @@ def test_icon_bars_pick_requested_limits():
     ]
 
 
+def test_only_chosen_services_are_shown():
+    result = summarize(
+        provider(metric("5시간 한도", 20.0), id="claude"),
+        provider(metric("주간 한도", 2.0), id="chatgpt"),
+        settings=Settings(services=["chatgpt", "antigravity"]),
+    )
+    assert [card.id for card in result.cards] == ["chatgpt"]
+    assert [name for name, _ in result.icon_bars()] == ["ChatGPT", "Gemini"]
+
+
+def test_icon_bar_falls_back_when_plan_has_no_such_limit():
+    # 5시간 한도가 없는 요금제(예: Claude Ultra)
+    result = summarize(provider(metric("주간 한도", 30.0), id="claude"))
+    assert result.icon_bars()[0][1].label == "주간 한도"
+
+
 def test_icon_bar_is_unknown_after_reset():
-    result = summarize(provider(metric("5시간 한도", 95.0, iso(minutes=-1)), id="claude"))
+    result = summarize(
+        provider(
+            metric("5시간 한도", 95.0, iso(minutes=-1)), metric("주간 한도", 8.0), id="claude"
+        )
+    )
     assert result.icon_bars()[0] == ("Claude", None)

@@ -18,7 +18,7 @@ PLANS = {
     "plus": "Plus",
     "prolite": "Pro",
     "pro": "Pro",
-    "promax": "Pro Max",
+    "promax": "Pro",
     "team": "Team",
     "business": "Business",
     "enterprise": "Enterprise",

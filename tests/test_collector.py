@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from collector import cli, config, main
+from collector import cli, config, main, storage
 from collector.providers.base import Metric, Provider
 from collector.providers import claude
 from collector.providers.chatgpt import ChatGPTProvider
@@ -87,8 +87,8 @@ def test_error_when_no_usable_previous_value(previous):
 
 def test_save_replaces_file_and_leaves_no_temp(tmp_path):
     path = tmp_path / "sub" / "usage.json"
-    main.save({"a": "가"}, path)
-    main.save({"a": "나"}, path)
+    storage.write_json({"a": "가"}, path)
+    storage.write_json({"a": "나"}, path)
     assert json.loads(path.read_text(encoding="utf-8")) == {"a": "나"}
     assert [p.name for p in path.parent.iterdir()] == ["usage.json"]
 
@@ -105,6 +105,38 @@ def test_once_recovers_from_malformed_previous_file(tmp_path, monkeypatch, conte
     assert main.main(["--once"]) == 0
     saved = json.loads(config.usage_path().read_text(encoding="utf-8"))
     assert [p["status"] for p in saved["providers"]] == ["error", "ok"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        (None, ["a", "b"]),
+        ({"services": ["b"]}, ["b"]),
+        ({"services": []}, ["a", "b"]),
+        ({"services": ["없는 서비스"]}, ["a", "b"]),
+    ],
+)
+def test_once_collects_only_chosen_services(tmp_path, monkeypatch, settings, expected):
+    monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
+    providers = [Fake(id, [Metric("주간 한도", 1.0)]) for id in ("a", "b")]
+    monkeypatch.setattr(main, "all_providers", lambda: providers)
+    if settings:
+        config.settings_path().write_text(json.dumps(settings), encoding="utf-8")
+    main.main(["--once"])
+    saved = json.loads(config.usage_path().read_text(encoding="utf-8"))
+    assert [p["id"] for p in saved["providers"]] == expected
+
+
+def test_settings_round_trip_and_broken_parts(tmp_path):
+    path = tmp_path / "settings.json"
+    settings = storage.Settings(["claude"], {"claude": "Max 5x"})
+    storage.save_settings(settings, path)
+    assert storage.load_settings(path) == settings
+    path.write_text('{"services": "claude", "plans": {"claude": "Pro"}}', encoding="utf-8-sig")
+    assert storage.load_settings(path) == storage.Settings(None, {"claude": "Pro"})
+    for content in ("{broken", "[]", '{"plans": []}', "{}"):
+        path.write_text(content, encoding="utf-8")
+        assert storage.load_settings(path) == storage.Settings()
 
 
 def test_once_without_console_when_all_fail(tmp_path, monkeypatch):
@@ -125,7 +157,7 @@ def test_save_retries_while_file_is_locked(tmp_path, monkeypatch):
         replace(src, dst)
 
     monkeypatch.setattr(os, "replace", locked_once)
-    main.save({}, tmp_path / "usage.json")
+    storage.write_json({}, tmp_path / "usage.json")
     assert len(attempts) == 2 and (tmp_path / "usage.json").exists()
 
 

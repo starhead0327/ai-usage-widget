@@ -34,6 +34,10 @@ def usage_path() -> Path:
     return data_dir() / "usage.json"
 
 
+def settings_path() -> Path:
+    return data_dir() / "settings.json"
+
+
 def extra_bin_dirs() -> list[Path]:
     """스케줄러로 실행하면 PATH가 짧을 수 있어 CLI가 흔히 설치되는 폴더를 덧붙인다."""
     home = Path.home()

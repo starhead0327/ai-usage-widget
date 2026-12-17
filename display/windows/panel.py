@@ -1,13 +1,11 @@
 """사용량 패널을 이미지로 그린다. 좌표는 배율 100% 기준이고 그릴 때 배율을 곱한다."""
 
 from functools import cache
-from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 from display.summary import Card, Limit, Summary, percent, updated_text
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets"
 WIDTH = 330
 MARGIN = 14
 CARD_PAD = 13
@@ -35,6 +33,12 @@ PILLS = {
     "antigravity": ("#78A5FF", "#2C3D68"),
 }
 DEFAULT_PILL = (LABEL, "#454852")
+# 각 회사의 상표 대신 쓰는 글자 아이콘: (글자, 글자색, 바탕색)
+LOGOS = {
+    "claude": ("C", "#FFFFFF", "#E8733F"),
+    "chatgpt": ("G", "#1B1D21", "#FFFFFF"),
+    "antigravity": ("A", "#FFFFFF", "#3F7EF5"),
+}
 
 
 def card_height(card: Card) -> int:
@@ -148,12 +152,9 @@ class Painter:
         )
 
     def logo(self, x: float, y: float, size: float, name: str) -> None:
-        path = ASSETS / f"{name}.png"
-        if path.exists():
-            pixels = round(size * self.scale)
-            logo = Image.open(path).convert("RGBA").resize((pixels, pixels), Image.Resampling.LANCZOS)
-            at = (round(x * self.scale), round(y * self.scale))
-            self.later.append(lambda image, draw: image.paste(logo, at, logo))
+        logo = logo_image(name, round(size * self.scale))
+        at = (round(x * self.scale), round(y * self.scale))
+        self.later.append(lambda image, draw: image.paste(logo, at, logo))
 
     def icon(self, x: float, y: float, glyph: str, size: float, color: str) -> None:
         font = icon_font(round(size * self.scale))
@@ -197,6 +198,19 @@ class Painter:
         while text and self.width(text + "…", size, "regular") > limit:
             text = text[:-1]
         return text.rstrip() + "…"
+
+
+@cache
+def logo_image(name: str, size: int) -> Image.Image:
+    letter, color, background = LOGOS.get(name, (name[:1].upper(), TEXT, "#5A5E69"))
+    big = size * SMOOTH
+    image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((0, 0, big - 1, big - 1), big * 0.24, background)
+    font = text_font(round(big * 0.72), "bold")
+    left, top, right, bottom = draw.textbbox((0, 0), letter, font=font)
+    draw.text(((big - left - right) / 2, (big - top - bottom) / 2), letter, color, font)
+    return image.resize((size, size), Image.Resampling.BOX)
 
 
 @cache
