@@ -1,2 +1,5 @@
-# 수집기는 표준 라이브러리만 쓴다. 윈도우에는 시간대 데이터가 없어 tzdata가 필요하다.
-tzdata==2026.2; sys_platform == "win32"
+# 수집기는 표준 라이브러리만 쓴다. 아래는 모두 윈도우에서만 필요하다.
+tzdata==2026.2; sys_platform == "win32"    # 시간대 데이터
+pystray==0.19.5; sys_platform == "win32"   # 트레이 아이콘
+Pillow==13.0.0; sys_platform == "win32"    # 아이콘 그리기
+six==1.17.0; sys_platform == "win32"       # pystray 의존성
