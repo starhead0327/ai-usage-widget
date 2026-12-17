@@ -8,7 +8,7 @@ from .. import cli
 from .base import Metric, Provider, ProviderError, local_iso
 
 WINDOWS = {"5h": "5시간 한도", "weekly": "주간 한도"}
-GROUPS = {"Gemini Models": "Gemini", "Claude and GPT models": "Claude·GPT"}
+GROUPS = {"Claude and GPT models": "Claude·GPT", "Gemini Models": "Gemini"}
 
 
 class AntigravityProvider(Provider):
@@ -39,8 +39,14 @@ def parse(stdout: str) -> list[Metric]:
             reset = None if unused_5h else parse_reset(bucket.get("reset_time"))
             label = WINDOWS.get(bucket.get("window"), bucket["name"])
             scope = GROUPS.get(group["name"], group["name"])
-            metrics.append(Metric(f"{label} ({scope})", used, reset))
-    return metrics
+            metrics.append(Metric(label, used, reset, scope))
+    # 모델군별로 묶고 짧은 한도를 먼저 둔다. 모르는 이름은 뒤로 보낸다.
+    groups, windows = list(GROUPS.values()), list(WINDOWS.values())
+    return sorted(metrics, key=lambda m: (position(groups, m.group), position(windows, m.label)))
+
+
+def position(order: list[str], value: str) -> int:
+    return order.index(value) if value in order else len(order)
 
 
 def parse_text_rows(text: str) -> dict[tuple[str, str], float]:

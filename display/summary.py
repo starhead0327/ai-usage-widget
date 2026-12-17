@@ -1,4 +1,4 @@
-"""usage.json을 화면에 쓸 문구로 바꾼다. 윈도우와 맥이 함께 쓴다."""
+"""usage.json을 화면에 쓸 값과 문구로 바꾼다. 윈도우와 맥이 함께 쓴다."""
 
 import json
 from dataclasses import dataclass, field
@@ -11,20 +11,42 @@ DANGER_PCT = 90
 
 
 @dataclass
+class Limit:
+    label: str
+    pct: float | None  # 알 수 없거나 이미 리셋됐으면 None
+    reset_text: str
+    group: str | None = None
+
+    @property
+    def level(self) -> str:
+        return level_of(self.pct)
+
+    @property
+    def reached(self) -> bool:
+        return self.pct is not None and self.pct >= 100
+
+
+@dataclass
+class Card:
+    id: str
+    name: str
+    plan: str | None
+    age: str  # 이 서비스의 값을 가져온 지 얼마나 됐는지
+    limits: list[Limit]
+    error_lines: list[str]
+
+
+@dataclass
 class Summary:
     top_pct: float | None = None  # 모든 한도 중 가장 높은 사용률
     top_label: str = ""
-    groups: list[list[str]] = field(default_factory=list)  # 서비스별 메뉴 줄
+    cards: list[Card] = field(default_factory=list)
     updated_at: datetime | None = None
     outdated: bool = True
 
     @property
     def level(self) -> str:
-        if self.top_pct is None:
-            return "unknown"
-        if self.top_pct >= DANGER_PCT:
-            return "danger"
-        return "warning" if self.top_pct >= WARNING_PCT else "normal"
+        return level_of(self.top_pct)
 
     @property
     def title(self) -> str:
@@ -33,42 +55,74 @@ class Summary:
         return f"AI {percent(self.top_pct)} · {self.top_label}"
 
 
+def level_of(pct: float | None) -> str:
+    if pct is None:
+        return "unknown"
+    if pct >= DANGER_PCT:
+        return "danger"
+    return "warning" if pct >= WARNING_PCT else "normal"
+
+
 def load(path: Path, now: datetime | None = None) -> Summary:
     """파일이 없거나 깨졌으면 빈 요약을 돌려준다."""
     try:
-        return summarize(json.loads(path.read_text(encoding="utf-8")), now)
+        report = json.loads(path.read_text(encoding="utf-8"))
+        return summarize(report, now, load_plans(path.with_name("settings.json")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Summary()
 
 
-def summarize(report: dict, now: datetime | None = None) -> Summary:
+def load_plans(path: Path) -> dict[str, str]:
+    """CLI가 알려 주지 않는 요금제 이름을 사용자가 적어 둔 파일에서 읽는다."""
+    try:
+        plans = json.loads(path.read_text(encoding="utf-8-sig"))["plans"]
+        return {str(key): str(value) for key, value in plans.items() if value}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def summarize(
+    report: dict, now: datetime | None = None, plans: dict[str, str] | None = None
+) -> Summary:
     now = now or datetime.now().astimezone()
     updated_at = datetime.fromisoformat(report["updated_at"])
     summary = Summary(updated_at=updated_at, outdated=now - updated_at > OUTDATED_AFTER)
     for provider in report["providers"]:
-        name, lines = provider["name"], []
+        limits = []
         for metric in provider["metrics"]:
-            pct = metric["used_pct"]
-            reset = metric["resets_at"] and datetime.fromisoformat(metric["resets_at"])
-            expired = bool(reset) and reset <= now
-            parts = [name, metric["label"]]
-            if expired:
-                # 리셋된 뒤의 옛 사용률은 틀린 값이므로 보여 주지 않는다.
-                parts.append("리셋됨, 갱신 대기")
-            else:
-                parts.append("사용률 알 수 없음" if pct is None else percent(pct))
-                if reset:
-                    parts.append(f"{duration(reset - now)} 후 리셋")
-                if pct is not None and (summary.top_pct is None or pct > summary.top_pct):
-                    summary.top_pct, summary.top_label = pct, f"{name} {metric['label']}"
-            lines.append(" · ".join(parts))
-        if provider["status"] == "stale":
-            fetched = datetime.fromisoformat(provider["fetched_at"])
-            lines.append(f"{name} · {fetched:%H:%M} 값 · {provider['error']}")
-        elif provider["error"]:
-            lines.append(f"{name} · {provider['error']}")
-        summary.groups.append(lines)
+            limit = make_limit(metric, now)
+            # 모델별 추가 한도(예: Fable)는 쓰기 시작했을 때만 보여 준다.
+            if "(" in limit.label and limit.pct == 0:
+                continue
+            limits.append(limit)
+            if limit.pct is not None and (summary.top_pct is None or limit.pct > summary.top_pct):
+                parts = (provider["name"], limit.group, limit.label)
+                summary.top_pct, summary.top_label = limit.pct, " ".join(filter(None, parts))
+        fetched = provider.get("fetched_at")
+        summary.cards.append(
+            Card(
+                id=provider["id"],
+                name=provider["name"],
+                plan=(plans or {}).get(provider["id"]) or provider.get("plan"),
+                age=age_text(now - datetime.fromisoformat(fetched)) if fetched else "",
+                limits=limits,
+                error_lines=[provider["error"]] if provider["error"] else [],
+            )
+        )
     return summary
+
+
+def make_limit(metric: dict, now: datetime) -> Limit:
+    pct = metric["used_pct"]
+    reset = metric["resets_at"] and datetime.fromisoformat(metric["resets_at"])
+    if reset and reset <= now:
+        # 리셋된 뒤의 옛 사용률은 틀린 값이므로 보여 주지 않는다.
+        pct, text = None, "리셋됨 · 갱신 대기"
+    elif reset:
+        text = f"{duration(reset - now)} 후 리셋"
+    else:
+        text = "아직 사용 안 함" if pct == 0 else "리셋 시각 알 수 없음"
+    return Limit(metric["label"], pct, text, metric.get("group"))
 
 
 def percent(value: float) -> str:
@@ -87,11 +141,13 @@ def duration(delta: timedelta) -> str:
     return f"{minutes}분"
 
 
+def age_text(delta: timedelta) -> str:
+    return "방금" if delta < timedelta(minutes=1) else f"{duration(delta)} 전"
+
+
 def updated_text(summary: Summary, now: datetime | None = None) -> str:
     if not summary.updated_at:
         return "수집된 데이터 없음"
     now = now or datetime.now().astimezone()
-    age = now - summary.updated_at
-    text = "방금" if age < timedelta(minutes=1) else f"{duration(age)} 전"
     late = " · 갱신 지연" if summary.outdated else ""
-    return f"마지막 갱신 {text}{late}"
+    return f"{age_text(now - summary.updated_at)} 갱신{late}"

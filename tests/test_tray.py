@@ -12,13 +12,16 @@ if sys.platform != "win32":
 from collector import config
 from collector.main import fake_report
 from display import summary as view
-from display.windows import tray_app
+from display.windows import panel, tray_app
+from display.windows.window import monitor_at
 
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_USAGE_WIDGET_DATA_DIR", str(tmp_path))
-    return tray_app.App()
+    app = tray_app.App()
+    yield app
+    app.root.destroy()
 
 
 def write_report() -> None:
@@ -36,12 +39,8 @@ def test_update_follows_file(app):
     assert app.icon.title == "AI 78% · ChatGPT 주간 한도"
 
 
-def test_menu_lists_everything(app):
-    write_report()
-    lines = texts(app)
-    assert any(line.startswith("Claude · 5시간 한도 · 42%") for line in lines)
-    assert "Antigravity · 가짜 로그인 오류" in lines
-    assert lines[-3:] == ["마지막 갱신 방금", "지금 새로고침", "종료"]
+def test_right_click_menu(app):
+    assert texts(app) == ["지금 새로고침", "종료"]
 
 
 def test_refresh_runs_collector_and_reports_failure(app, monkeypatch):
@@ -64,17 +63,57 @@ def test_refresh_runs_collector_and_reports_failure(app, monkeypatch):
     assert "지금 새로고침 (지난 시도 실패)" in texts(app)
 
 
-def test_click_opens_fresh_menu_once(app, monkeypatch):
+def test_left_click_opens_panel_and_right_click_opens_fresh_menu(app, monkeypatch):
+    left, right = tray_app.win32.WM_LBUTTONUP, tray_app.win32.WM_RBUTTONUP
     calls = []
 
     def popup(self, wparam, lparam):
-        calls.append(lparam)
-        self._on_notify(0, tray_app.win32.WM_LBUTTONUP)  # 메뉴가 열린 동안 다시 클릭
+        calls.append("menu")
+        self._on_notify(0, right)  # 메뉴가 열린 동안 다시 클릭
+        self._on_notify(0, left)
 
     monkeypatch.setattr(tray_app.pystray.Icon, "_on_notify", popup)
+    monkeypatch.setattr(tray_app.win32, "SetForegroundWindow", lambda hwnd: None)
     monkeypatch.setattr(app.icon, "update_menu", lambda: calls.append("rebuild"))
-    app.icon._on_notify(0, tray_app.win32.WM_LBUTTONUP)
-    assert calls == ["rebuild", tray_app.win32.WM_RBUTTONUP]
+    app.icon.on_click = lambda x, y: calls.append("panel")
+    app.icon._on_notify(0, left)
+    app.icon._on_notify(0, right)
+    assert calls == ["panel", "rebuild", "menu"]
+
+
+def test_panel_toggle_fits_screen_and_ignores_closing_click(app, monkeypatch):
+    write_report()
+    window = app.panel
+    work, _ = monitor_at(0, 0)
+    window.toggle(work.right, work.bottom)
+    window.window.update_idletasks()
+    assert window.visible
+    assert window.photo.height() <= work.bottom - work.top
+    window.hide()  # 아이콘을 누르는 순간 포커스를 잃어 닫힌 상황
+    window.toggle(work.right, work.bottom)
+    assert not window.visible
+    window.hidden_at -= 1
+    window.toggle(work.right, work.bottom)
+    assert window.visible
+    window.hide()
+
+
+def test_failed_icon_registration_is_reported(app, monkeypatch):
+    results = iter([0, 0, 1, 1])  # 등록, 확인 순서로 두 번 시도
+    monkeypatch.setattr(tray_app.win32, "Shell_NotifyIcon", lambda code, data: next(results))
+    with pytest.raises(OSError):
+        app.icon._show()
+    app.icon._show()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 2.0])
+def test_panel_renders_all_states(app, scale):
+    for summary in (view.Summary(), view.summarize(fake_report())):
+        image = panel.render(summary, scale)
+        assert image.size == (
+            round(panel.WIDTH * scale),
+            round(panel.panel_height(summary) * scale),
+        )
 
 
 @pytest.mark.parametrize("pct", [None, 0, 7, 78, 100])

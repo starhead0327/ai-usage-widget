@@ -33,10 +33,21 @@ powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
 - 아이콘 숫자는 모든 한도 중 가장 높은 사용률이다.
 - 파랑은 70% 미만, 주황은 70% 이상, 빨강은 90% 이상이다.
 - 회색 바탕에 주황 점이 있으면 15분 넘게 갱신되지 않은 것이다.
-- 클릭하면 전체 한도와 리셋까지 남은 시간, "지금 새로고침", "종료"가 나온다.
+- 왼쪽 클릭하면 전체 한도와 리셋까지 남은 시간을 보여 주는 패널이 열린다. 바깥을 누르거나 Esc를 누르면 닫힌다.
+- 패널 오른쪽 위 버튼을 누르면 바로 다시 수집한다.
+- 오른쪽 클릭하면 "지금 새로고침"과 "종료" 메뉴가 나온다.
+- 모델별 추가 한도(예: Claude의 Fable)는 사용률이 0%이면 숨긴다.
 - 아이콘이 `^` 안에 숨겨져 있으면 설정 > 개인 설정 > 작업 표시줄 > 기타 시스템 트레이 아이콘에서 켠다(이름이 Python으로 보일 수 있다). 끌어서 옮길 때는 앱 아이콘 쪽이 아니라 시계 옆 `^` 근처에 놓는다.
 
 오류는 `%LOCALAPPDATA%\ai-usage-widget\tray.log`에 남는다.
+
+### 요금제 이름
+
+ChatGPT 요금제는 자동으로 표시된다. Claude와 Antigravity는 CLI가 정확한 요금제를 알려 주지 않으므로 `%LOCALAPPDATA%\ai-usage-widget\settings.json`에 직접 적는다. 요금제를 바꾸면 이 파일도 고친다.
+
+```json
+{"plans": {"claude": "Max 5x", "antigravity": "Google AI Pro"}}
+```
 
 ## 수집기만 실행
 
@@ -78,6 +89,7 @@ python -m collector.main --dry-run   # 인증 없이 가짜 데이터를 화면�
 - Claude는 사람이 읽는 문장을 파싱하므로 CLI 문구가 바뀌면 `error`가 될 수 있다.
 - ChatGPT 값은 유료 플랜의 공유 사용량이다. Instant 텍스트 답변은 포함되지 않는다.
 - Claude의 `/usage`가 모델 호출로 처리되면 한도를 계속 쓰지 않도록 수집을 멈춘다. CLI를 점검한 뒤 저장 폴더의 `claude-blocked` 파일을 지우면 재개한다.
+- `display/assets`의 Claude와 ChatGPT 로고는 설치된 앱에서 가져온 각 회사의 상표다. 저장소를 공개하려면 먼저 사용 조건을 확인한다. Antigravity 로고는 비슷하게 직접 그린 것이다.
 - 수집 주기는 10분을 권장한다. 너무 자주 조회하면 차단될 수 있다.
 
 ## 환경 변수 (선택)

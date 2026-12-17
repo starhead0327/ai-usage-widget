@@ -179,6 +179,17 @@ def test_output_is_kept_when_background_child_holds_stdout(python_cli):
     assert time.monotonic() - started < 5
 
 
+def test_output_without_newline_and_chatty_child(python_cli):
+    child = "import time\nfor _ in range(12): print('x', flush=True); time.sleep(0.5)"
+    code = (
+        "import subprocess, sys; sys.stdout.write('{}'); sys.stdout.flush(); "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}])"
+    )
+    started = time.monotonic()
+    assert cli.run("claude", ["-c", code]).startswith("{}")
+    assert time.monotonic() - started < 5
+
+
 def test_claude_stops_after_model_call(python_cli, monkeypatch):
     calls = []
     output = json.dumps({"num_turns": 1, "result": ""})
@@ -222,10 +233,11 @@ def patch_server(monkeypatch, reply: dict) -> None:
 
 
 def test_codex_handshake(python_cli, monkeypatch):
-    limits = {"rateLimits": {"primary": {"usedPercent": 9, "windowDurationMins": 10080}}}
+    window = {"usedPercent": 9, "windowDurationMins": 10080}
+    limits = {"rateLimits": {"primary": window, "planType": "prolite"}}
     patch_server(monkeypatch, {"id": 2, "result": limits})
     result = ChatGPTProvider().fetch()
-    assert (result.status, result.metrics[0].used_pct) == ("ok", 9.0)
+    assert (result.status, result.metrics[0].used_pct, result.plan) == ("ok", 9.0, "Pro")
 
 
 def test_codex_error_reply_is_not_leaked(python_cli, monkeypatch):

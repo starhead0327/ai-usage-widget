@@ -12,6 +12,18 @@ import time
 from .. import cli, config
 from .base import Metric, Provider, ProviderError, epoch_to_iso
 
+PLANS = {
+    "free": "Free",
+    "go": "Go",
+    "plus": "Plus",
+    "prolite": "Pro",
+    "pro": "Pro",
+    "promax": "Pro Max",
+    "team": "Team",
+    "business": "Business",
+    "enterprise": "Enterprise",
+    "edu": "Edu",
+}
 CLIENT_INFO = {"name": "usage-check", "title": "usage-check", "version": "1.0.0"}
 
 
@@ -21,12 +33,14 @@ class ChatGPTProvider(Provider):
     source = "Codex CLI: app-server account/rateLimits/read"
 
     def collect(self) -> list[Metric]:
-        return parse(read_rate_limits())
+        result = read_rate_limits()
+        self.plan = PLANS.get((result.get("rateLimits") or {}).get("planType"))
+        return parse(result)
 
 
 def read_rate_limits() -> dict:
     proc = cli.popen("codex", ["app-server"], stdin=subprocess.PIPE)
-    lines = cli.read_lines(proc)
+    lines = cli.read_output(proc, proc.stdout.readline)
     deadline = time.monotonic() + config.CLI_TIMEOUT_SEC
     try:
         send(proc, {"id": 1, "method": "initialize", "params": {"clientInfo": CLIENT_INFO}})

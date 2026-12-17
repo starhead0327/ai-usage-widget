@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # 수집기는 표준 라이브러리만 쓴다. 아래는 모두 윈도우에서만 필요하다.
 tzdata==2026.2; sys_platform == "win32"    # 시간대 데이터
 pystray==0.19.5; sys_platform == "win32"   # 트레이 아이콘

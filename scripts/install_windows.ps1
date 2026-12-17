@@ -24,25 +24,36 @@ function Stop-Tray {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
-function Remove-CollectTask {
+function Test-Venv {
+    # 만들다 끊겼거나 원본 Python이 사라진 가상환경은 쓸 수 없다.
+    if (-not (Test-Path $Python)) { return $false }
+    try { & $Python -m pip --version 2>$null | Out-Null } catch { return $false }
+    return $LASTEXITCODE -eq 0
+}
+
+if ($Uninstall) {
+    Stop-Tray
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
-}
-
-Stop-Tray
-if ($Uninstall) {
-    Remove-CollectTask
     if (Test-Path $Shortcut) { Remove-Item $Shortcut }
     Write-Host "자동 실행과 예약 작업을 제거했습니다. 남은 데이터: $DataDir"
     exit 0
 }
 
+# 설치가 중간에 실패하면 기존 트레이 앱을 다시 띄운다.
+trap {
+    if (Test-Path $Shortcut) { Start-Process $Shortcut }
+    Write-Host "설치 실패: $_" -ForegroundColor Red
+    exit 1
+}
+Stop-Tray   # 실행 중이면 패키지 파일이 잠겨 갱신할 수 없다
+
 # 1. 전용 가상환경
-if (-not (Test-Path $Python)) {
+if (-not (Test-Venv)) {
     python -c "import sys; sys.exit(sys.version_info < (3, 11))"
     Assert-ExitCode 'Python 3.11 이상 확인'
-    python -m venv $Venv
+    python -m venv --clear $Venv
     Assert-ExitCode '가상환경 생성'
 }
 & $Python -m pip install --quiet --disable-pip-version-check -r (Join-Path $Root 'requirements.txt')
@@ -59,8 +70,7 @@ $Trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (Ne
 $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
 $Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-Remove-CollectTask
-Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
+Register-ScheduledTask -Force -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
     -Principal $Principal -Description 'AI 서비스 사용량을 usage.json에 저장' | Out-Null
 
 # 3. 로그인 시 트레이 앱 자동 실행

@@ -131,9 +131,11 @@ def test_antigravity_converts_remaining_to_used():
     }
     unused = {**weekly, "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1}
     first, second = antigravity.parse(agy_output([weekly, unused]))
-    assert (first.label, first.used_pct) == ("주간 한도 (Gemini)", 25.0)
-    assert utc(first.resets_at) == "2031-01-01 00:00"
-    assert (second.used_pct, second.resets_at) == (0.0, None)
+    # 응답 순서와 상관없이 짧은 한도가 먼저 나온다.
+    assert (first.group, first.label, first.used_pct) == ("Gemini", "5시간 한도", 0.0)
+    assert first.resets_at is None
+    assert (second.group, second.label, second.used_pct) == ("Gemini", "주간 한도", 25.0)
+    assert utc(second.resets_at) == "2031-01-01 00:00"
 
 
 def test_antigravity_missing_fraction_uses_text_or_stays_unknown():

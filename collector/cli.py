@@ -6,6 +6,8 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
+from collections.abc import Callable
 
 from . import config
 
@@ -62,19 +64,19 @@ def popen(name: str, args: list[str], stdin: int) -> subprocess.Popen:
         raise CliError(f"{name} CLI를 실행할 수 없음") from exc
 
 
-def read_lines(proc: subprocess.Popen) -> queue.Queue:
+def read_output(proc: subprocess.Popen, read: Callable) -> queue.Queue:
     """표준 출력을 별도 스레드로 읽는다. 출력이 끝나면 None을 넣는다."""
-    lines: queue.Queue[str | None] = queue.Queue()
+    output: queue.Queue = queue.Queue()
 
     def pump() -> None:
         try:
-            for line in proc.stdout:
-                lines.put(line)
+            while data := read():
+                output.put(data)
         finally:
-            lines.put(None)
+            output.put(None)
 
     threading.Thread(target=pump, daemon=True).start()
-    return lines
+    return output
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -101,7 +103,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
 def run(name: str, args: list[str]) -> str:
     """CLI를 한 번 실행하고 표준 출력을 돌려준다."""
     proc = popen(name, args, stdin=subprocess.DEVNULL)
-    lines = read_lines(proc)
+    chunks = read_output(proc, lambda: os.read(proc.stdout.fileno(), 65536))
     try:
         proc.wait(timeout=config.CLI_TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
@@ -111,10 +113,12 @@ def run(name: str, args: list[str]) -> str:
     if proc.returncode != 0:
         raise CliError(f"{name} 실행 실패(종료 코드 {proc.returncode}). 로그인 상태 확인 필요")
     # CLI가 남긴 백그라운드 프로세스가 출력을 붙잡고 있어도 받은 데까지만 읽고 끝낸다.
-    output = []
+    output, deadline = [], time.monotonic() + 2
     try:
-        while (line := lines.get(timeout=2)) is not None:
-            output.append(line)
+        while chunk := chunks.get(timeout=max(0.0, deadline - time.monotonic())):
+            output.append(chunk)
+            if time.monotonic() >= deadline:
+                break
     except queue.Empty:
         pass
-    return "".join(output)
+    return b"".join(output).decode("utf-8", errors="replace")

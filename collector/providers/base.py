@@ -15,6 +15,7 @@ class Metric:
     label: str
     used_pct: float | None
     resets_at: str | None = None
+    group: str | None = None  # 한 서비스 안에서 한도가 나뉘는 모델군
 
 
 @dataclass
@@ -26,6 +27,7 @@ class ProviderResult:
     metrics: list[Metric] = field(default_factory=list)
     error: str | None = None
     fetched_at: str | None = None  # 마지막으로 성공한 시각
+    plan: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -35,6 +37,7 @@ class Provider:
     id: str
     name: str
     source: str
+    plan: str | None = None  # 요금제를 알 수 있으면 collect에서 채운다
 
     def collect(self) -> list[Metric]:
         """서비스별 수집. 실패하면 예외를 던진다."""
@@ -54,7 +57,7 @@ class Provider:
             # 원문에 계정 정보가 섞일 수 있어 예외 종류만 남긴다.
             return self._failed("error", f"응답 처리 실패({type(exc).__name__})")
         return ProviderResult(
-            self.id, self.name, "ok", self.source, metrics, fetched_at=now_iso()
+            self.id, self.name, "ok", self.source, metrics, fetched_at=now_iso(), plan=self.plan
         )
 
     def _failed(self, status: str, message: str) -> ProviderResult:

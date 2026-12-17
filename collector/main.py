@@ -49,12 +49,25 @@ def with_stale(result: dict, old: dict | None, now: datetime | None = None) -> d
             if m["resets_at"] and datetime.fromisoformat(m["resets_at"]) <= now:
                 continue
             pct = None if m["used_pct"] is None else float(m["used_pct"])
-            metrics.append({"label": m["label"], "used_pct": pct, "resets_at": m["resets_at"]})
+            metrics.append(
+                {
+                    "label": m["label"],
+                    "used_pct": pct,
+                    "resets_at": m["resets_at"],
+                    "group": m.get("group"),
+                }
+            )
     except (KeyError, TypeError, ValueError, AttributeError):
         return result  # 형식이 다른 옛 파일은 없는 것으로 본다
     if not metrics:
         return result
-    return {**result, "status": "stale", "metrics": metrics, "fetched_at": old["fetched_at"]}
+    return {
+        **result,
+        "status": "stale",
+        "metrics": metrics,
+        "fetched_at": old["fetched_at"],
+        "plan": old.get("plan"),
+    }
 
 
 def load_previous(path: Path) -> dict[str, dict]:
@@ -90,9 +103,9 @@ def fake_report() -> dict:
     """화면 개발용 가짜 데이터. 네 가지 상태를 모두 담는다."""
     now = datetime.now().astimezone()
 
-    def metric(label: str, pct: float, hours: float) -> dict:
+    def metric(label: str, pct: float, hours: float, group: str | None = None) -> dict:
         reset = (now + timedelta(hours=hours)).isoformat(timespec="seconds")
-        return {"label": label, "used_pct": pct, "resets_at": reset}
+        return {"label": label, "used_pct": pct, "resets_at": reset, "group": group}
 
     def provider(id: str, name: str, status: str, metrics: list, error: str | None = None) -> dict:
         return {
@@ -103,6 +116,7 @@ def fake_report() -> dict:
             "metrics": metrics,
             "error": error,
             "fetched_at": now.isoformat(timespec="seconds") if metrics else None,
+            "plan": "가짜 요금제" if metrics else None,
         }
 
     claude = [metric("5시간 한도", 42, 3), metric("주간 한도", 18, 96)]
@@ -136,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     # 작업 스케줄러에서 pythonw로 실행하면 표준 출력이 없다.
     if sys.stdout:
         for p in report["providers"]:
-            values = ", ".join(f"{m['label']} {m['used_pct']}%" for m in p["metrics"])
+            values = ", ".join(
+                f"{m['group'] + ' ' if m['group'] else ''}{m['label']} {m['used_pct']}%"
+                for m in p["metrics"]
+            )
             detail = " / ".join(filter(None, [values, p["error"]]))
             print(f"[{p['status']}] {p['name']}: {detail}")
         print(f"저장: {path}")

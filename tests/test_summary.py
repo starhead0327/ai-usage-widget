@@ -15,30 +15,44 @@ def iso(**delta) -> str:
     return (NOW + timedelta(**delta)).isoformat()
 
 
-def provider(*metrics, status="ok", error=None) -> dict:
-    return {
-        "name": "서비스",
-        "status": status,
-        "error": error,
-        "fetched_at": iso(minutes=-30),
-        "metrics": [{"label": a, "used_pct": b, "resets_at": c} for a, b, c in metrics],
-    }
+def metric(label, pct, reset=None, group=None) -> dict:
+    return {"label": label, "used_pct": pct, "resets_at": reset, "group": group}
 
 
-def summarize(*providers, age_minutes=1) -> view.Summary:
+def provider(*metrics, status="ok", error=None, **extra) -> dict:
+    base = {"id": "x", "name": "서비스", "status": status, "error": error}
+    return {**base, "fetched_at": iso(minutes=-42), "metrics": list(metrics), **extra}
+
+
+def summarize(*providers, age_minutes=1, plans=None) -> view.Summary:
     report = {"updated_at": iso(minutes=-age_minutes), "providers": list(providers)}
-    return view.summarize(report, NOW)
+    return view.summarize(report, NOW, plans)
+
+
+def rows(card: view.Card) -> list[tuple]:
+    return [(limit.label, limit.pct, limit.reset_text) for limit in card.limits]
 
 
 def test_top_is_highest_known_unexpired_value():
     result = summarize(
-        provider(("주간", 40.0, iso(days=2, hours=3)), ("5시간", 95.0, iso(minutes=-1))),
-        provider(("모름", None, None), ("일일", 71.9, iso(minutes=59, seconds=30))),
+        provider(
+            metric("주간", 40.0, iso(days=2, hours=3)),
+            metric("5시간", 95.0, iso(minutes=-1)),
+        ),
+        provider(
+            metric("모름", None),
+            metric("일일", 71.9, iso(minutes=59, seconds=30), "모델군"),
+        ),
     )
-    assert (result.top_pct, result.title, result.level) == (71.9, "AI 71% · 서비스 일일", "warning")
-    assert result.groups == [
-        ["서비스 · 주간 · 40% · 2일 3시간 후 리셋", "서비스 · 5시간 · 리셋됨, 갱신 대기"],
-        ["서비스 · 모름 · 사용률 알 수 없음", "서비스 · 일일 · 71% · 59분 후 리셋"],
+    assert (result.top_pct, result.level) == (71.9, "warning")
+    assert result.title == "AI 71% · 서비스 모델군 일일"
+    assert rows(result.cards[0]) == [
+        ("주간", 40.0, "2일 3시간 후 리셋"),
+        ("5시간", None, "리셋됨 · 갱신 대기"),
+    ]
+    assert rows(result.cards[1]) == [
+        ("모름", None, "리셋 시각 알 수 없음"),
+        ("일일", 71.9, "59분 후 리셋"),
     ]
 
 
@@ -47,25 +61,62 @@ def test_top_is_highest_known_unexpired_value():
     [(69.9, "normal"), (70, "warning"), (89.9, "warning"), (90, "danger"), (100, "danger")],
 )
 def test_levels(pct, level):
-    assert summarize(provider(("주간", pct, None))).level == level
+    result = summarize(provider(metric("주간", pct)))
+    assert result.level == result.cards[0].limits[0].level == level
+    assert result.cards[0].limits[0].reached == (pct == 100)
 
 
-def test_failures_are_shown():
-    result = summarize(
-        provider(("주간", 10.0, None), status="stale", error="시간 초과"),
-        provider(status="error", error="로그인 필요"),
+def test_unused_limits():
+    limits = summarize(
+        provider(
+            metric("5시간 한도", 0.0),
+            metric("주간 한도 (안 쓴 모델)", 0.0, iso(days=1)),
+            metric("주간 한도 (쓴 모델)", 1.0, iso(days=1)),
+        )
     )
-    assert result.groups == [
-        ["서비스 · 주간 · 10%", "서비스 · 11:30 값 · 시간 초과"],
-        ["서비스 · 로그인 필요"],
+    assert rows(limits.cards[0]) == [
+        ("5시간 한도", 0.0, "아직 사용 안 함"),
+        ("주간 한도 (쓴 모델)", 1.0, "1일 후 리셋"),
     ]
+
+
+def test_failures_and_age_are_shown():
+    result = summarize(
+        provider(metric("주간", 10.0), status="stale", error="시간 초과"),
+        provider(status="error", error="로그인 필요", fetched_at=None),
+    )
+    stale, failed = result.cards
+    assert (stale.age, stale.error_lines, len(stale.limits)) == ("42분 전", ["시간 초과"], 1)
+    assert (failed.age, failed.error_lines, failed.limits) == ("", ["로그인 필요"], [])
+
+
+def test_plan_prefers_user_setting():
+    cards = summarize(provider(plan="자동"), plans={"x": "직접 입력"}).cards
+    assert cards[0].plan == "직접 입력"
+    assert summarize(provider(plan="자동")).cards[0].plan == "자동"
+    assert summarize(provider()).cards[0].plan is None
+
+
+@pytest.mark.parametrize("content", [None, "{broken", "[]", '{"plans": null}', '{"plans": []}'])
+def test_broken_settings_do_not_hide_usage(tmp_path, content):
+    path = tmp_path / "usage.json"
+    path.write_text(json.dumps(fake_report()), encoding="utf-8")
+    if content is not None:
+        (tmp_path / "settings.json").write_text(content, encoding="utf-8")
+    assert view.load(path).cards[0].plan == "가짜 요금제"
+
+
+def test_settings_file_with_bom(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"plans": {"claude": "Max"}}', encoding="utf-8-sig")  # 메모장 저장
+    assert view.load_plans(path) == {"claude": "Max"}
 
 
 def test_outdated_after_15_minutes():
     assert not summarize(age_minutes=15).outdated
     late = summarize(age_minutes=16)
     assert late.outdated
-    assert view.updated_text(late, NOW) == "마지막 갱신 16분 전 · 갱신 지연"
+    assert view.updated_text(late, NOW) == "16분 전 갱신 · 갱신 지연"
 
 
 @pytest.mark.parametrize("content", [None, "{broken", "[]", "{}", '{"updated_at": 1, "providers": []}'])
@@ -83,4 +134,4 @@ def test_reads_collector_format(tmp_path):
     path.write_text(json.dumps(fake_report()), encoding="utf-8")
     result = view.load(path)
     assert result.title == "AI 78% · ChatGPT 주간 한도"
-    assert len(result.groups) == 4
+    assert len(result.cards) == 4
